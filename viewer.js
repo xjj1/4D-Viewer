@@ -1,0 +1,379 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("view");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Four colours each, from far in w to near in w.
+const PALETTES = {
+  Spectrum: ["#2f5bff", "#12c4b0", "#ffc53d", "#ff5a3c"],
+  Ember: ["#3b2a9e", "#b0308a", "#ff6a3d", "#ffd98a"],
+  Ice: ["#1d3fa8", "#2f8fe0", "#7fe0e8", "#f4fbff"],
+};
+const EYE_W = 2.2;            // viewer distance along w (4D -> 3D)
+const EYE_Z = 4;              // viewer distance along z (3D -> 2D)
+const SPIN_SPEED = 0.45;      // radians per second
+
+// ---------- 4D maths ----------
+
+const identity = () => [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+
+// Turn the whole orientation in the plane of axes a and b, as seen on screen.
+// A positive angle carries the +b side of the object towards +a.
+function rotate(m, a, b, angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  for (let k = 0; k < 4; k++) {
+    const p = m[a][k], q = m[b][k];
+    m[a][k] = c * p + s * q;
+    m[b][k] = c * q - s * p;
+  }
+}
+
+// Gram-Schmidt: stops rounding errors from slowly skewing the object.
+function orthonormalise(m) {
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < i; j++) {
+      const d = m[i].reduce((t, v, k) => t + v * m[j][k], 0);
+      for (let k = 0; k < 4; k++) m[i][k] -= d * m[j][k];
+    }
+    const n = Math.hypot(...m[i]);
+    for (let k = 0; k < 4; k++) m[i][k] /= n;
+  }
+}
+
+const distance = (p, q) => Math.hypot(...p.map((v, i) => v - q[i]));
+
+function shortestEdges(vertices) {
+  const pairs = [];
+  let min = Infinity;
+  for (let i = 0; i < vertices.length; i++) {
+    for (let j = i + 1; j < vertices.length; j++) {
+      const d = distance(vertices[i], vertices[j]);
+      if (d < 1e-9) continue;
+      pairs.push([i, j, d]);
+      min = Math.min(min, d);
+    }
+  }
+  return pairs.filter((p) => p[2] <= min * 1.001).map(([i, j]) => [i, j]);
+}
+
+// Faces as lists of vertex indices: every triangle of edges, or if there are
+// none, every flat four-sided loop.
+function findFaces(vertices, edges) {
+  const near = vertices.map(() => new Set());
+  for (const [i, j] of edges) {
+    near[i].add(j);
+    near[j].add(i);
+  }
+  const triangles = [], quads = [];
+  for (const [i, j] of edges) {
+    for (const k of near[i]) if (k > Math.max(i, j) && near[j].has(k)) triangles.push([i, j, k]);
+  }
+  if (triangles.length) return triangles;
+  for (let a = 0; a < vertices.length; a++) {
+    const next = [...near[a]].filter((n) => n > a);
+    for (const b of next) for (const d of next) {
+      if (b >= d) continue;
+      for (const c of near[b]) {
+        if (c > a && near[d].has(c) && isFlat([a, b, c, d].map((i) => vertices[i]))) quads.push([a, b, c, d]);
+      }
+    }
+  }
+  return quads;
+}
+
+function isFlat([a, b, c, d]) {
+  const minus = (p, q, t = 1) => p.map((v, i) => v - q[i] * t);
+  const dot = (p, q) => p.reduce((t, v, i) => t + v * q[i], 0);
+  const u = minus(b, a);
+  let v = minus(d, a);
+  v = minus(v, u, dot(v, u) / dot(u, u));
+  let rest = minus(c, a);
+  rest = minus(rest, u, dot(rest, u) / dot(u, u));
+  if (dot(v, v) > 1e-12) rest = minus(rest, v, dot(rest, v) / dot(v, v));
+  return dot(rest, rest) < 1e-6 * dot(u, u);
+}
+
+// Centre on the origin and scale so the furthest vertex is at distance 1.
+function normalise(vertices) {
+  const mid = [0, 1, 2, 3].map((k) => vertices.reduce((t, v) => t + v[k], 0) / vertices.length);
+  const r = Math.max(...vertices.map((v) => distance(v, mid))) || 1;
+  return vertices.map((v) => v.map((x, k) => (x - mid[k]) / r));
+}
+
+// ---------- State ----------
+
+let selected = 0;
+let points = [];
+let edges = [];
+let faces = [];
+// The same shape as flat arrays for the renderer, with faces cut into triangles.
+let projected = new Float32Array(0);
+let edgeIndices = new Uint32Array(0);
+let triangleIndices = new Uint32Array(0);
+const look = { ramp: [], glow: 0.5, faces: 1, smooth: false };
+let orientation = identity();
+let zoom = 1;
+let pan = [0, 0];
+let mode = "3d";
+let glide = null;             // leftover drag motion after release
+const spinning = new Set(reducedMotion ? [] : ["XW"]);
+const pointers = new Map();
+
+function resetView() {
+  orientation = identity();
+  rotate(orientation, 0, 2, 0.5);
+  rotate(orientation, 1, 2, -0.35);
+  zoom = 1;
+  pan = [0, 0];
+  glide = null;
+}
+
+function setVertices(vertices, newEdges, newFaces) {
+  points = normalise(vertices);
+  edges = newEdges;
+  faces = newFaces;
+  look.smooth = !!OBJECTS[selected].smooth;
+  projected = new Float32Array(points.length * 4);
+  edgeIndices = new Uint32Array(edges.flat());
+  triangleIndices = new Uint32Array(faces.flatMap((f) => f.slice(2).flatMap((v, i) => [f[0], f[i + 1], v])));
+  $("counts").textContent = look.smooth ? `${points.length} points` : `${points.length} vertices, ${edges.length} edges, ${faces.length} faces`;
+}
+
+function selectObject(i) {
+  selected = i;
+  const o = OBJECTS[i];
+  const e = o.edges || shortestEdges(o.vertices);
+  setVertices(o.vertices, e, o.faces || findFaces(o.vertices, e));
+  $("note").textContent = o.note || "";
+  $("coords").value = o.vertices
+    .map((v) => "[" + v.map((x) => +x.toFixed(4)).join(", ") + "]").join(",\n");
+  showError("");
+  [...$("objects").children].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+}
+
+function showError(text) {
+  $("error").textContent = text;
+  $("coords").setAttribute("aria-invalid", !!text);
+}
+
+// ---------- Drawing ----------
+
+let renderer = null;
+let width = 0, height = 0;
+
+function startRenderer() {
+  try {
+    renderer = createRenderer(canvas);
+  } catch (e) {
+    console.error(e);
+    renderer = null;
+  }
+  $("unsupported").hidden = !!renderer;
+}
+
+function resize() {
+  const box = canvas.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  width = Math.max(1, box.width);
+  height = Math.max(1, box.height);
+  canvas.width = Math.max(1, Math.round(width * dpr));
+  canvas.height = Math.max(1, Math.round(height * dpr));
+  if (renderer) renderer.resize(canvas.width, canvas.height);
+}
+
+// 4D -> 3D, keeping the perspective scale as the fourth number.
+function project() {
+  const [X, Y, Z, W] = orientation;
+  const along = (r, v) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2] + r[3] * v[3];
+  let o = 0;
+  for (const v of points) {
+    const k = EYE_W / (EYE_W - along(W, v));
+    projected[o++] = along(X, v) * k;
+    projected[o++] = along(Y, v) * k;
+    projected[o++] = along(Z, v) * k;
+    projected[o++] = k;
+  }
+}
+
+function draw() {
+  if (!renderer) return;
+  const unit = Math.min(width, height) * 0.27 * zoom;
+  const view = {
+    scale: [2 * unit / width, 2 * unit / height],
+    pan: [2 * pan[0] / width, -2 * pan[1] / height],
+  };
+  project();
+  renderer.draw(projected, edgeIndices, triangleIndices, view, look, EYE_W, EYE_Z);
+}
+
+// The graphics card can drop the page's context, for example after sleep.
+canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); renderer = null; });
+canvas.addEventListener("webglcontextrestored", () => { startRenderer(); resize(); });
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!pointers.size) {
+    for (const plane of spinning) {
+      rotate(orientation, "XYZW".indexOf(plane[0]), "XYZW".indexOf(plane[1]), SPIN_SPEED * dt);
+    }
+    if (glide) {
+      turn(glide.dx * dt, glide.dy * dt, glide.axis);
+      const fade = Math.exp(-4 * dt);
+      glide.dx *= fade;
+      glide.dy *= fade;
+      if (Math.hypot(glide.dx, glide.dy) < 3) glide = null;
+    }
+  }
+  orthonormalise(orientation);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+// ---------- Dragging ----------
+
+// Horizontal movement turns x, vertical turns y, against depth axis z (2) or w (3).
+function turn(dx, dy, axis) {
+  const perPixel = 1 / (Math.min(width, height) * 0.3);
+  rotate(orientation, 0, axis, dx * perPixel);
+  rotate(orientation, 1, axis, -dy * perPixel);
+}
+
+const setZoom = (z) => { zoom = Math.min(5, Math.max(0.3, z)); };
+
+canvas.addEventListener("pointerdown", (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, right: e.button === 2 });
+  glide = null;
+  canvas.classList.add("dragging");
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+
+  if (pointers.size === 2) {
+    const other = [...pointers].find(([id]) => id !== e.pointerId)[1];
+    const before = Math.hypot(p.x - other.x, p.y - other.y);
+    const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+    if (before > 0) setZoom(zoom * after / before);
+    glide = null;
+  } else if (pointers.size === 1) {
+    const in4d = mode === "4d" || e.shiftKey || p.right;
+    if (mode === "move" && !in4d) {
+      pan[0] += dx;
+      pan[1] += dy;
+    } else {
+      const axis = in4d ? 3 : 2;
+      turn(dx, dy, axis);
+      const dt = Math.max(0.008, (e.timeStamp - p.t) / 1000);
+      glide = { dx: dx / dt, dy: dy / dt, axis };
+    }
+  }
+  p.x = e.clientX;
+  p.y = e.clientY;
+  p.t = e.timeStamp;
+});
+
+function release(e) {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  pointers.delete(e.pointerId);
+  // No glide if the pointer was held still before letting go.
+  if (reducedMotion || e.timeStamp - p.t > 60) glide = null;
+  if (!pointers.size) canvas.classList.remove("dragging");
+}
+canvas.addEventListener("pointerup", release);
+canvas.addEventListener("pointercancel", release);
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  setZoom(zoom * Math.exp(-e.deltaY * 0.001));
+}, { passive: false });
+
+canvas.addEventListener("keydown", (e) => {
+  const step = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  if (mode === "move" && !e.shiftKey) {
+    pan[0] += step[0];
+    pan[1] += step[1];
+  } else {
+    turn(...step, mode === "4d" || e.shiftKey ? 3 : 2);
+  }
+});
+
+// ---------- Controls ----------
+
+function addButton(parent, label, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = label;
+  b.addEventListener("click", () => onClick(b));
+  $(parent).append(b);
+  return b;
+}
+
+OBJECTS.forEach((o, i) => addButton("objects", o.name, () => selectObject(i)));
+
+for (const plane of ["XY", "XZ", "YZ", "XW", "YW", "ZW"]) {
+  addButton("planes", plane, (b) => {
+    if (!spinning.delete(plane)) spinning.add(plane);
+    b.setAttribute("aria-pressed", spinning.has(plane));
+  }).setAttribute("aria-pressed", spinning.has(plane));
+}
+
+for (const [key, label] of [["3d", "Turn in 3D"], ["4d", "Turn in 4D"], ["move", "Move"]]) {
+  addButton("modes", label, (b) => {
+    mode = key;
+    for (const x of $("modes").children) x.setAttribute("aria-pressed", x === b);
+  }).setAttribute("aria-pressed", key === mode);
+}
+
+for (const [name, colours] of Object.entries(PALETTES)) {
+  addButton("palettes", name, (b) => {
+    look.ramp = colours.flatMap(hexToLinear);
+    $("ramp").style.background = `linear-gradient(90deg, ${colours.join(", ")})`;
+    for (const x of $("palettes").children) x.setAttribute("aria-pressed", x === b);
+  });
+}
+$("palettes").firstChild.click();
+
+for (const key of ["glow", "faces"]) {
+  $(key).value = look[key];
+  $(key).addEventListener("input", () => { look[key] = +$(key).value; });
+}
+
+$("reset").addEventListener("click", resetView);
+$("restore").addEventListener("click", () => selectObject(selected));
+
+$("coords").addEventListener("input", () => {
+  let list;
+  try {
+    list = JSON.parse("[" + $("coords").value.trim().replace(/,$/, "") + "]");
+  } catch {
+    return showError("Can't read this yet. Use one [x, y, z, w] per line, separated by commas.");
+  }
+  // Also accept a complete pasted array: [[...], [...]]
+  if (list.length === 1 && Array.isArray(list[0]) && Array.isArray(list[0][0])) list = list[0];
+  if (list.length < 2) return showError("Add at least two points.");
+  const bad = list.findIndex((v) => !Array.isArray(v) || v.length !== 4 || !v.every(Number.isFinite));
+  if (bad >= 0) return showError(`Point ${bad + 1} needs exactly four numbers.`);
+  showError("");
+  // Same number of points: keep the edges and faces, so moving one point stretches the shape.
+  if (list.length === points.length) return setVertices(list, edges, faces);
+  // Finding new edges compares every pair of points, too slow for the big curved shapes.
+  if (list.length > 600) return showError(`Keep all ${points.length} points in this shape. You can change their numbers.`);
+  const e = shortestEdges(list);
+  setVertices(list, e, findFaces(list, e));
+});
+
+startRenderer();
+new ResizeObserver(resize).observe(canvas);
+resize();
+resetView();
+selectObject(0);
+requestAnimationFrame(frame);
