@@ -10,8 +10,10 @@ Drag to rotate four-dimensional objects, in 3D and through the fourth dimension.
 | 24-cell | Hypersphere | Hopf circles |
 | ![Flat torus](docs/screenshots/flat-torus.png) | ![Klein bottle](docs/screenshots/klein-bottle.png) | ![Projective plane](docs/screenshots/projective-plane.png) |
 | Flat torus | Klein bottle | Projective plane |
+| ![600-cell](docs/screenshots/600-cell.png) | ![120-cell](docs/screenshots/120-cell.png) | ![Calabi–Yau surface](docs/screenshots/calabi-yau.png) |
+| 600-cell | 120-cell | Calabi–Yau surface |
 
-There are ten objects: the seven pictured here, plus the 5-cell, the 16-cell and the complex z² surface.
+There are 13 objects: the ten pictured here, plus the 5-cell, the 16-cell and the complex z² surface. They include all six regular 4D shapes.
 
 ## Run it
 

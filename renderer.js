@@ -350,7 +350,7 @@ function createRenderer(canvas) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     // Slimmer lines for busy shapes.
-    const radius = look.smooth ? 0.005 : edges.length > 120 ? 0.0085 : 0.013;
+    const radius = look.smooth ? 0.005 : edges.length > 1000 ? 0.0045 : edges.length > 120 ? 0.0085 : 0.013;
     upload(tubes, points, edges);
     use(tube, radius);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, tubes.vertices, edges.length / 2);
