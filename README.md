@@ -1,0 +1,72 @@
+# 4D object viewer
+
+Drag to rotate four-dimensional objects, in 3D and through the fourth dimension. It is drawn with WebGL 2 and plain JavaScript, with no libraries.
+
+![The viewer showing a tesseract, with its control panel](docs/screenshots/viewer.png)
+
+| | | |
+|:---:|:---:|:---:|
+| ![24-cell](docs/screenshots/24-cell.png) | ![Hypersphere](docs/screenshots/hypersphere.png) | ![Hopf circles](docs/screenshots/hopf-circles.png) |
+| 24-cell | Hypersphere | Hopf circles |
+| ![Flat torus](docs/screenshots/flat-torus.png) | ![Klein bottle](docs/screenshots/klein-bottle.png) | ![Projective plane](docs/screenshots/projective-plane.png) |
+| Flat torus | Klein bottle | Projective plane |
+
+There are ten objects: the seven pictured here, plus the 5-cell, the 16-cell and the complex z² surface.
+
+## Run it
+
+- **Windows:** download [`dist/4D Viewer.exe`](dist/4D%20Viewer.exe) and run it. It is a single file that opens in its own window, using the installed Edge or Chrome. The exe is not signed, so Windows may ask you to confirm.
+- **Any system:** download the repository and open `index.html` in a browser that supports WebGL 2.
+
+## Controls
+
+| Action | Effect |
+|---|---|
+| Drag | Turn in 3D |
+| Shift + drag, or right-button drag | Turn in 4D |
+| Scroll or pinch | Zoom |
+| Arrow keys (Shift for 4D) | Turn in steps, after clicking the picture |
+
+The panel can switch plain dragging to 4D turning or moving. It also has an automatic spin for each of the six rotation planes, three colour palettes, and sliders for the glow and the faces.
+
+Colour shows the fourth coordinate, w. In the default palette, blue is far and red is near.
+
+## Add your own object
+
+Objects are arrays of `[x, y, z, w]` coordinates in [`objects.js`](objects.js). Add an entry and it gets a button:
+
+```js
+{ name: "My shape", vertices: [[0,0,0,0], [1,0,0,0], [0,1,0,0], [0,0,0,1]] }
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Button label |
+| `vertices` | The coordinates. Any size works: objects are centred and scaled to fit |
+| `note` | Optional description |
+| `edges` | Optional pairs of vertex indices. By default the closest points are joined |
+| `faces` | Optional loops of vertex indices. By default triangles of edges are filled, or flat four-sided loops if there are none |
+| `smooth` | Optional. `true` draws thin lines and no dots, for curved shapes |
+
+For curved shapes, `surface()` and `loop()` in the same file generate the coordinates from a formula.
+
+You can also edit the coordinates in the panel while the viewer is running. Those changes are not saved.
+
+## Build the exe
+
+You need [Go](https://go.dev/) 1.27 or later. The page is embedded in the exe, so rebuild after changing any file:
+
+```powershell
+go build -trimpath -ldflags "-H windowsgui -s -w" -o "dist/4D Viewer.exe" .
+```
+
+## Files
+
+| File | Contents |
+|---|---|
+| `objects.js` | The objects and the formulas for the curved ones |
+| `viewer.js` | 4D rotation, projection, dragging and controls |
+| `renderer.js` | WebGL drawing and shaders |
+| `index.html` | Page layout and styles |
+| `main.go` | Windows launcher |
+| `icon.ico`, `icon_windows_amd64.syso` | The icon, and the same icon in the form Go links into the exe |
