@@ -82,6 +82,55 @@ function hypersphere() {
   return combine([...slices, ...circles]);
 }
 
+// Every combination of a point on a p-sided polygon and a point on a q-sided
+// one, sized so that all edges are equally long.
+function duoprism(p, q) {
+  const corner = (n, i) => [cos(2 * PI * i / n), sin(2 * PI * i / n)].map((x) => x / (2 * sin(PI / n)));
+  const at = (i, j) => (i % p) * q + (j % q);
+  const range = (n) => Array.from({ length: n }, (_, i) => i);
+  const vertices = [], edges = [], faces = [];
+  for (const i of range(p)) for (const j of range(q)) {
+    vertices.push([...corner(p, i), ...corner(q, j)]);
+    edges.push([at(i, j), at(i + 1, j)], [at(i, j), at(i, j + 1)]);
+    faces.push([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+  }
+  for (const i of range(p)) faces.push(range(q).map((j) => at(i, j)));
+  for (const j of range(q)) faces.push(range(p).map((i) => at(i, j)));
+  return { vertices, edges, faces };
+}
+
+// A disc in x, y combined with a disc in z, w. Its surface is two solid rings,
+// shown as stacks of discs, which meet along a flat torus.
+function duocylinder() {
+  const discs = [];
+  for (let n = 0; n < 8; n++) {
+    const a = 2 * PI * n / 8;
+    const disc = (place) => surface((u, r) => place(r * cos(2 * PI * u), r * sin(2 * PI * u)),
+      { nu: 48, nv: 1, every: 6, closeU: true });
+    discs.push(disc((x, y) => [cos(a), sin(a), x, y]), disc((x, y) => [x, y, cos(a), sin(a)]));
+  }
+  const ridge = surface((u, v) => [cos(2 * PI * u), sin(2 * PI * u), cos(2 * PI * v), sin(2 * PI * v)],
+    { nu: 48, nv: 48, every: 6, closeU: true, closeV: true });
+  return combine([ridge, ...discs]);
+}
+
+// A ball stretched along w: a sphere at each end, joined here by straight walls
+// through three great circles.
+function spherinder() {
+  const half = 0.8;
+  const ends = [-half, half].map((w) => surface((u, v) => {
+    const a = 2 * PI * u, b = PI * v;
+    return [sin(b) * cos(a), cos(b), sin(b) * sin(a), w];
+  }, { nu: 48, nv: 24, every: 6, closeU: true }));
+  const walls = [[0, 1], [1, 2], [2, 0]].map(([i, j]) => surface((u, v) => {
+    const p = [0, 0, 0, half * (2 * v - 1)];
+    p[i] = cos(2 * PI * u);
+    p[j] = sin(2 * PI * u);
+    return p;
+  }, { nu: 48, nv: 1, every: 6, closeU: true }));
+  return combine([...ends, ...walls]);
+}
+
 // Circles that fill the hypersphere without touching, each linked with every other.
 function hopfCircles() {
   const circles = [];
@@ -248,7 +297,12 @@ const OBJECTS = [
   },
   { name: "600-cell", note: "The 4D icosahedron, made of 600 tetrahedra.", ...cell600() },
   { name: "120-cell", note: "The 4D dodecahedron, made of 120 dodecahedra.", ...cell120() },
+  { name: "3\u20133 duoprism", note: "A triangle multiplied by a triangle.", ...duoprism(3, 3) },
+  { name: "3\u20138 duoprism", note: "A triangle multiplied by an octagon.", ...duoprism(3, 8) },
+  { name: "5\u20135 duoprism", note: "A pentagon multiplied by a pentagon. The tesseract is the 4\u20134 duoprism.", ...duoprism(5, 5) },
   { name: "Hypersphere", note: "The 4D sphere, shown as slices that are ordinary spheres.", smooth: true, ...hypersphere() },
+  { name: "Spherinder", note: "A ball stretched along the fourth dimension.", smooth: true, ...spherinder() },
+  { name: "Duocylinder", note: "A disc multiplied by a disc. It can roll in two separate directions.", smooth: true, ...duocylinder() },
   { name: "Hopf circles", note: "Circles on the hypersphere. Each one is linked with all the others.", smooth: true, ...hopfCircles() },
   { name: "Flat torus", note: "A smooth doughnut surface with no stretching, which needs 4D.", smooth: true, ...flatTorus() },
   { name: "Klein bottle", note: "One-sided, and in 4D it never passes through itself.", smooth: true, ...kleinBottle() },

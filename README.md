@@ -12,8 +12,10 @@ Drag to rotate four-dimensional objects, in 3D and through the fourth dimension.
 | Flat torus | Klein bottle | Projective plane |
 | ![600-cell](docs/screenshots/600-cell.png) | ![120-cell](docs/screenshots/120-cell.png) | ![Calabi–Yau surface](docs/screenshots/calabi-yau.png) |
 | 600-cell | 120-cell | Calabi–Yau surface |
+| ![Spherinder](docs/screenshots/spherinder.png) | ![Duocylinder](docs/screenshots/duocylinder.png) | ![5–5 duoprism](docs/screenshots/5-5-duoprism.png) |
+| Spherinder | Duocylinder | 5–5 duoprism |
 
-There are 13 objects: the ten pictured here, plus the 5-cell, the 16-cell and the complex z² surface. They include all six regular 4D shapes.
+There are 18 objects: the 13 pictured here, plus the 5-cell, the 16-cell, the 3–3 and 3–8 duoprisms, and the complex z² surface. They include all six regular 4D shapes.
 
 ## Run it
 
@@ -50,7 +52,7 @@ Objects are arrays of `[x, y, z, w]` coordinates in [`objects.js`](objects.js). 
 | `faces` | Optional loops of vertex indices. By default triangles of edges are filled, or flat four-sided loops if there are none |
 | `smooth` | Optional. `true` draws thin lines and no dots, for curved shapes |
 
-For curved shapes, `surface()` and `loop()` in the same file generate the coordinates from a formula.
+For curved shapes, `surface()` and `loop()` in the same file generate the coordinates from a formula. `duoprism(p, q)` makes a duoprism from any two polygons.
 
 You can also edit the coordinates in the panel while the viewer is running. Those changes are not saved.
 
@@ -72,6 +74,8 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o "dist/4D Viewer.exe" .
 | `index.html` | Page layout and styles |
 | `main.go` | Windows launcher |
 | `icon.ico`, `icon_windows_amd64.syso` | The icon, and the same icon in the form Go links into the exe |
+
+To continue development, see [project.md](project.md).
 
 ## License
 
