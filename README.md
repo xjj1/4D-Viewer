@@ -70,3 +70,7 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o "dist/4D Viewer.exe" .
 | `index.html` | Page layout and styles |
 | `main.go` | Windows launcher |
 | `icon.ico`, `icon_windows_amd64.syso` | The icon, and the same icon in the form Go links into the exe |
+
+## License
+
+[MIT](LICENSE)
