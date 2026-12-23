@@ -33,6 +33,8 @@
   :focus-visible { outline: 2px solid var(--near); outline-offset: 2px; }
   canvas:focus-visible { outline-offset: -3px; }
   #reset { width: 100%; margin-top: 6px; }
+  #spin { position: absolute; right: 24px; bottom: 20px; width: 124px; background: var(--panel); }
+  summary { margin: 24px 0 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
   textarea {
     display: block; width: 100%; height: 190px; resize: vertical; padding: 10px; font: 13px/1.5 Consolas, ui-monospace, monospace;
     color: var(--ink); background: #0a0f14; border: 1px solid var(--line); border-radius: 5px; white-space: pre;
@@ -48,6 +50,8 @@
     body { grid-template-columns: 1fr; grid-template-rows: 55dvh 1fr; }
     aside { border-left: 0; border-top: 1px solid var(--line); padding: 16px; }
     .legend { left: 16px; bottom: 12px; }
+    .legend i { width: 160px; }
+    #spin { right: 16px; bottom: 12px; }
     button { min-height: 42px; }
   }
 </style>
@@ -57,6 +61,7 @@
   <canvas id="view" tabindex="0" aria-label="4D object. Arrow keys turn it in 3D, Shift with arrow keys turns it in 4D."></canvas>
   <p id="unsupported" hidden>This view needs WebGL 2. Turn on hardware acceleration or try another browser.</p>
   <div class="legend"><i id="ramp"></i><div><span>far in w</span><span>near in w</span></div></div>
+  <button type="button" id="spin"></button>
 </main>
 <aside>
   <h1>4D object viewer</h1>
@@ -72,16 +77,19 @@
   <h2>Look</h2>
   <div class="grid thirds" id="palettes"></div>
   <label class="slider">Glow <input type="range" id="glow" min="0" max="1.5" step="0.01"></label>
-  <label class="slider">Faces <input type="range" id="faces" min="0" max="3" step="0.01"></label>
+  <label class="slider">Faces <input type="range" id="faces" min="0" max="1" step="0.01"></label>
+  <label class="slider">Lines <input type="range" id="lines" min="0.2" max="4" step="0.05"></label>
 
   <h2>Spin automatically</h2>
   <div class="grid thirds" id="planes"></div>
   <p>Each button is a plane of rotation. The ones with W turn through the fourth dimension.</p>
 
-  <h2><label for="coords">Coordinates [x, y, z, w]</label></h2>
-  <textarea id="coords" spellcheck="false"></textarea>
-  <p id="error" role="status"></p>
-  <button type="button" id="restore">Restore coordinates</button>
+  <details id="editor">
+    <summary>Edit coordinates</summary>
+    <textarea id="coords" spellcheck="false" aria-label="Coordinates, one [x, y, z, w] per line"></textarea>
+    <p id="error" role="status"></p>
+    <button type="button" id="restore">Restore coordinates</button>
+  </details>
 </aside>
 <script src="objects.js"></script>
 <script src="renderer.js"></script>

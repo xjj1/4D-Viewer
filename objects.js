@@ -11,6 +11,8 @@
 //
 // Curved shapes are arrays of coordinates as well, just long ones made by a
 // formula. `smooth: true` draws them with thin lines and no dots on the points.
+// `shape` is a function returning { vertices, edges, faces }, called the first
+// time the object is selected, so that big shapes do not slow down the start.
 
 const S = 1 / Math.sqrt(5);
 
@@ -20,20 +22,32 @@ const { sin, cos, PI } = Math;
 // Lines are drawn along every `every`-th row and column of the samples.
 // closeU / closeV join the end of that direction to its start; closeU: "flip"
 // joins it with v reversed, the twist that makes one-sided surfaces.
+// `slopes` holds the two directions along the surface at every point, eight
+// numbers each, which the renderer uses for smooth shading.
 function surface(point, { nu, nv, every, closeU, closeV }) {
-  const rows = closeU ? nu : nu + 1;
+  // A flipped join keeps its own last row: the points are the same as in the
+  // first row, but the surface faces the other way there.
+  const rows = closeU === true ? nu : nu + 1;
   const columns = closeV ? nv : nv + 1;
-  const vertices = [], edges = [], faces = [];
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < columns; j++) vertices.push(point(i / nu, j / nv));
-  }
-  const at = (i, j) => {
-    if (closeU && i === nu) {
-      i = 0;
-      if (closeU === "flip") j = nv - j;
-    }
-    return i * columns + (closeV ? j % nv : j);
+  const vertices = [], edges = [], faces = [], slopes = [];
+  // Stay just inside open ends, where a direction can shrink to nothing.
+  const inside = (t, closed) => (closed ? t : Math.min(0.998, Math.max(0.002, t)));
+  const step = 1e-4;
+  const slope = (a, b) => {
+    const d = a.map((x, k) => b[k] - x), size = Math.hypot(...d) || 1;
+    return d.map((x) => x / size);
   };
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < columns; j++) {
+      vertices.push(point(i / nu, j / nv));
+      const u = inside(i / nu, closeU), v = inside(j / nv, closeV);
+      slopes.push([
+        ...slope(point(u - step, v), point(u + step, v)),
+        ...slope(point(u, v - step), point(u, v + step)),
+      ]);
+    }
+  }
+  const at = (i, j) => (i % rows) * columns + (j % columns);
   for (let i = 0; i <= nu; i++) {
     for (let j = 0; j <= nv; j++) {
       if (i < nu && j < nv) faces.push([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
@@ -41,7 +55,7 @@ function surface(point, { nu, nv, every, closeU, closeV }) {
       if (j < nv && i % every === 0 && !(closeU && i === nu)) edges.push([at(i, j), at(i, j + 1)]);
     }
   }
-  return { vertices, edges, faces };
+  return { vertices, edges, faces, slopes };
 }
 
 // A closed loop point(t), with t running from 0 to 1.
@@ -50,14 +64,16 @@ function loop(point, n) {
     vertices: Array.from({ length: n }, (_, i) => point(i / n)),
     edges: Array.from({ length: n }, (_, i) => [i, (i + 1) % n]),
     faces: [],
+    slopes: Array.from({ length: n }, () => [0, 0, 0, 0, 0, 0, 0, 0]),
   };
 }
 
 function combine(parts) {
-  const all = { vertices: [], edges: [], faces: [] };
+  const all = { vertices: [], edges: [], faces: [], slopes: [] };
   for (const p of parts) {
     const start = all.vertices.length;
     all.vertices.push(...p.vertices);
+    all.slopes.push(...p.slopes);
     all.edges.push(...p.edges.map((e) => e.map((i) => i + start)));
     all.faces.push(...p.faces.map((f) => f.map((i) => i + start)));
   }
@@ -72,13 +88,13 @@ function hypersphere() {
     return surface((u, v) => {
       const a = 2 * PI * u, b = PI * v;
       return [r * sin(b) * cos(a), r * cos(b), r * sin(b) * sin(a), w];
-    }, { nu: 40, nv: 20, every: 5, closeU: true });
+    }, { nu: 96, nv: 48, every: 12, closeU: true });
   });
   const circles = [0, 1, 2].map((axis) => loop((t) => {
     const p = [0, 0, 0, cos(2 * PI * t)];
     p[axis] = sin(2 * PI * t);
     return p;
-  }, 96));
+  }, 240));
   return combine([...slices, ...circles]);
 }
 
@@ -106,11 +122,11 @@ function duocylinder() {
   for (let n = 0; n < 8; n++) {
     const a = 2 * PI * n / 8;
     const disc = (place) => surface((u, r) => place(r * cos(2 * PI * u), r * sin(2 * PI * u)),
-      { nu: 48, nv: 1, every: 6, closeU: true });
+      { nu: 120, nv: 1, every: 15, closeU: true });
     discs.push(disc((x, y) => [cos(a), sin(a), x, y]), disc((x, y) => [x, y, cos(a), sin(a)]));
   }
   const ridge = surface((u, v) => [cos(2 * PI * u), sin(2 * PI * u), cos(2 * PI * v), sin(2 * PI * v)],
-    { nu: 48, nv: 48, every: 6, closeU: true, closeV: true });
+    { nu: 120, nv: 120, every: 15, closeU: true, closeV: true });
   return combine([ridge, ...discs]);
 }
 
@@ -121,13 +137,13 @@ function spherinder() {
   const ends = [-half, half].map((w) => surface((u, v) => {
     const a = 2 * PI * u, b = PI * v;
     return [sin(b) * cos(a), cos(b), sin(b) * sin(a), w];
-  }, { nu: 48, nv: 24, every: 6, closeU: true }));
+  }, { nu: 96, nv: 48, every: 12, closeU: true }));
   const walls = [[0, 1], [1, 2], [2, 0]].map(([i, j]) => surface((u, v) => {
     const p = [0, 0, 0, half * (2 * v - 1)];
     p[i] = cos(2 * PI * u);
     p[j] = sin(2 * PI * u);
     return p;
-  }, { nu: 48, nv: 1, every: 6, closeU: true }));
+  }, { nu: 96, nv: 1, every: 12, closeU: true }));
   return combine([...ends, ...walls]);
 }
 
@@ -140,7 +156,7 @@ function hopfCircles() {
       circles.push(loop((t) => {
         const a = 2 * PI * t;
         return [cos(tilt) * cos(a + shift), cos(tilt) * sin(a + shift), sin(tilt) * cos(a), sin(tilt) * sin(a)];
-      }, 72));
+      }, 180));
     }
   }
   return combine(circles);
@@ -149,26 +165,26 @@ function hopfCircles() {
 const flatTorus = () => surface((u, v) => {
   const a = 2 * PI * u, b = 2 * PI * v;
   return [cos(a), sin(a), cos(b), sin(b)];
-}, { nu: 60, nv: 60, every: 5, closeU: true, closeV: true });
+}, { nu: 144, nv: 144, every: 12, closeU: true, closeV: true });
 
 const kleinBottle = () => surface((u, v) => {
   const a = 2 * PI * u, b = 2 * PI * v, r = 0.55;
   const ring = 1 + r * cos(b);
   return [ring * cos(a), ring * sin(a), r * sin(b) * cos(a / 2), r * sin(b) * sin(a / 2)];
-}, { nu: 96, nv: 36, every: 6, closeU: "flip", closeV: true });
+}, { nu: 256, nv: 96, every: 16, closeU: "flip", closeV: true });
 
 // A sphere with every pair of opposite points merged into one.
 const projectivePlane = () => surface((u, v) => {
   const a = PI * u, b = PI * v;
   const x = sin(b) * cos(a), y = sin(b) * sin(a), z = cos(b);
   return [2 * x * y, 2 * x * z, y * y - z * z, 2 * y * z];
-}, { nu: 60, nv: 60, every: 5, closeU: "flip" });
+}, { nu: 144, nv: 144, every: 12, closeU: "flip" });
 
 // The graph of z -> z squared: two dimensions for z and two for the result.
 const complexSquare = () => surface((u, v) => {
   const a = 2 * PI * u;
   return [v * cos(a), v * sin(a), v * v * cos(2 * a), v * v * sin(2 * a)];
-}, { nu: 96, nv: 24, every: 6, closeU: true });
+}, { nu: 256, nv: 64, every: 16, closeU: true });
 
 // The 600-cell: 120 points built from the golden ratio.
 function cell600() {
@@ -246,7 +262,7 @@ function calabiYau() {
       const z1 = power(cos(a) * Math.cosh(b), -sin(a) * Math.sinh(b), j);
       const z2 = power(sin(a) * Math.cosh(b), cos(a) * Math.sinh(b), k);
       return [z1[0], z2[0], z1[1], z2[1]];
-    }, { nu: 14, nv: 14, every: 7 }));
+    }, { nu: 32, nv: 32, every: 16 }));
   }
   return combine(patches);
 }
@@ -295,18 +311,18 @@ const OBJECTS = [
       [0, 0, 1, 1], [0, 0, 1, -1], [0, 0, -1, 1], [0, 0, -1, -1],
     ],
   },
-  { name: "600-cell", note: "The 4D icosahedron, made of 600 tetrahedra.", ...cell600() },
-  { name: "120-cell", note: "The 4D dodecahedron, made of 120 dodecahedra.", ...cell120() },
-  { name: "3\u20133 duoprism", note: "A triangle multiplied by a triangle.", ...duoprism(3, 3) },
-  { name: "3\u20138 duoprism", note: "A triangle multiplied by an octagon.", ...duoprism(3, 8) },
-  { name: "5\u20135 duoprism", note: "A pentagon multiplied by a pentagon. The tesseract is the 4\u20134 duoprism.", ...duoprism(5, 5) },
-  { name: "Hypersphere", note: "The 4D sphere, shown as slices that are ordinary spheres.", smooth: true, ...hypersphere() },
-  { name: "Spherinder", note: "A ball stretched along the fourth dimension.", smooth: true, ...spherinder() },
-  { name: "Duocylinder", note: "A disc multiplied by a disc. It can roll in two separate directions.", smooth: true, ...duocylinder() },
-  { name: "Hopf circles", note: "Circles on the hypersphere. Each one is linked with all the others.", smooth: true, ...hopfCircles() },
-  { name: "Flat torus", note: "A smooth doughnut surface with no stretching, which needs 4D.", smooth: true, ...flatTorus() },
-  { name: "Klein bottle", note: "One-sided, and in 4D it never passes through itself.", smooth: true, ...kleinBottle() },
-  { name: "Projective plane", note: "A sphere with opposite points joined. One-sided.", smooth: true, ...projectivePlane() },
-  { name: "Complex z\u00b2", note: "The graph of squaring a complex number.", smooth: true, ...complexSquare() },
-  { name: "Calabi\u2013Yau", note: "A slice of the space string theory uses for its hidden dimensions.", smooth: true, ...calabiYau() },
+  { name: "600-cell", note: "The 4D icosahedron, made of 600 tetrahedra.", shape: cell600 },
+  { name: "120-cell", note: "The 4D dodecahedron, made of 120 dodecahedra.", shape: cell120 },
+  { name: "3\u20133 duoprism", note: "A triangle multiplied by a triangle.", shape: () => duoprism(3, 3) },
+  { name: "3\u20138 duoprism", note: "A triangle multiplied by an octagon.", shape: () => duoprism(3, 8) },
+  { name: "5\u20135 duoprism", note: "A pentagon multiplied by a pentagon. The tesseract is the 4\u20134 duoprism.", shape: () => duoprism(5, 5) },
+  { name: "Hypersphere", note: "The 4D sphere, shown as slices that are ordinary spheres.", smooth: true, shape: hypersphere },
+  { name: "Spherinder", note: "A ball stretched along the fourth dimension.", smooth: true, shape: spherinder },
+  { name: "Duocylinder", note: "A disc multiplied by a disc. It can roll in two separate directions.", smooth: true, shape: duocylinder },
+  { name: "Hopf circles", note: "Circles on the hypersphere. Each one is linked with all the others.", smooth: true, shape: hopfCircles },
+  { name: "Flat torus", note: "A smooth doughnut surface with no stretching, which needs 4D.", smooth: true, shape: flatTorus },
+  { name: "Klein bottle", note: "One-sided, and in 4D it never passes through itself.", smooth: true, shape: kleinBottle },
+  { name: "Projective plane", note: "A sphere with opposite points joined. One-sided.", smooth: true, shape: projectivePlane },
+  { name: "Complex z\u00b2", note: "The graph of squaring a complex number.", smooth: true, shape: complexSquare },
+  { name: "Calabi\u2013Yau", note: "A slice of the space string theory uses for its hidden dimensions.", smooth: true, shape: calabiYau },
 ];

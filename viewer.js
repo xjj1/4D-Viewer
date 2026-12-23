@@ -107,17 +107,15 @@ let selected = 0;
 let points = [];
 let edges = [];
 let faces = [];
-// The same shape as flat arrays for the renderer, with faces cut into triangles.
-let projected = new Float32Array(0);
-let edgeIndices = new Uint32Array(0);
-let triangleIndices = new Uint32Array(0);
-const look = { ramp: [], glow: 0.5, faces: 1, smooth: false };
+let shape = null;              // the same as flat arrays, for the renderer
+const look = { ramp: [], glow: 0.5, faces: 0.35, lines: 1, smooth: false };
 let orientation = identity();
 let zoom = 1;
 let pan = [0, 0];
 let mode = "3d";
 let glide = null;             // leftover drag motion after release
-const spinning = new Set(reducedMotion ? [] : ["XW"]);
+const spinning = new Set(["XW"]);   // chosen planes
+let spinOn = !reducedMotion;
 const pointers = new Map();
 
 function resetView() {
@@ -129,27 +127,38 @@ function resetView() {
   glide = null;
 }
 
-function setVertices(vertices, newEdges, newFaces) {
+function setVertices(vertices, newEdges, newFaces, slopes) {
   points = normalise(vertices);
   edges = newEdges;
   faces = newFaces;
   look.smooth = !!OBJECTS[selected].smooth;
-  projected = new Float32Array(points.length * 4);
-  edgeIndices = new Uint32Array(edges.flat());
-  triangleIndices = new Uint32Array(faces.flatMap((f) => f.slice(2).flatMap((v, i) => [f[0], f[i + 1], v])));
+  shape = {
+    points: new Float32Array(points.flat()),
+    edges: new Uint32Array(edges.flat()),
+    triangles: new Uint32Array(faces.flatMap((f) => f.slice(2).flatMap((v, i) => [f[0], f[i + 1], v]))),
+    slopes: slopes ? new Float32Array(slopes.flat()) : null,
+  };
+  if (renderer) renderer.setShape(shape);
   $("counts").textContent = look.smooth ? `${points.length} points` : `${points.length} vertices, ${edges.length} edges, ${faces.length} faces`;
 }
 
 function selectObject(i) {
   selected = i;
   const o = OBJECTS[i];
+  if (o.shape && !o.vertices) Object.assign(o, o.shape());
   const e = o.edges || shortestEdges(o.vertices);
-  setVertices(o.vertices, e, o.faces || findFaces(o.vertices, e));
+  setVertices(o.vertices, e, o.faces || findFaces(o.vertices, e), o.slopes);
   $("note").textContent = o.note || "";
-  $("coords").value = o.vertices
-    .map((v) => "[" + v.map((x) => +x.toFixed(4)).join(", ") + "]").join(",\n");
+  showCoordinates();
   showError("");
   [...$("objects").children].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+}
+
+// Curved shapes have tens of thousands of lines here, slow for the browser to
+// lay out, so the text is only made while the editor is open.
+function showCoordinates() {
+  $("coords").value = !$("editor").open ? "" : OBJECTS[selected].vertices
+    .map((v) => "[" + v.map((x) => +x.toFixed(4)).join(", ") + "]").join(",\n");
 }
 
 function showError(text) {
@@ -182,41 +191,33 @@ function resize() {
   if (renderer) renderer.resize(canvas.width, canvas.height);
 }
 
-// 4D -> 3D, keeping the perspective scale as the fourth number.
-function project() {
-  const [X, Y, Z, W] = orientation;
-  const along = (r, v) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2] + r[3] * v[3];
-  let o = 0;
-  for (const v of points) {
-    const k = EYE_W / (EYE_W - along(W, v));
-    projected[o++] = along(X, v) * k;
-    projected[o++] = along(Y, v) * k;
-    projected[o++] = along(Z, v) * k;
-    projected[o++] = k;
-  }
-}
-
 function draw() {
   if (!renderer) return;
   const unit = Math.min(width, height) * 0.27 * zoom;
   const view = {
+    turn: [0, 1, 2, 3].flatMap((column) => orientation.map((row) => row[column])),
     scale: [2 * unit / width, 2 * unit / height],
     pan: [2 * pan[0] / width, -2 * pan[1] / height],
+    eyeW: EYE_W,
+    eyeZ: EYE_Z,
   };
-  project();
-  renderer.draw(projected, edgeIndices, triangleIndices, view, look, EYE_W, EYE_Z);
+  renderer.draw(view, look);
 }
 
 // The graphics card can drop the page's context, for example after sleep.
 canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); renderer = null; });
-canvas.addEventListener("webglcontextrestored", () => { startRenderer(); resize(); });
+canvas.addEventListener("webglcontextrestored", () => {
+  startRenderer();
+  if (renderer) renderer.setShape(shape);
+  resize();
+});
 
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (!pointers.size) {
-    for (const plane of spinning) {
+    if (spinOn) for (const plane of spinning) {
       rotate(orientation, "XYZW".indexOf(plane[0]), "XYZW".indexOf(plane[1]), SPIN_SPEED * dt);
     }
     if (glide) {
@@ -319,12 +320,29 @@ function addButton(parent, label, onClick) {
 
 OBJECTS.forEach((o, i) => addButton("objects", o.name, () => selectObject(i)));
 
-for (const plane of ["XY", "XZ", "YZ", "XW", "YW", "ZW"]) {
-  addButton("planes", plane, (b) => {
-    if (!spinning.delete(plane)) spinning.add(plane);
-    b.setAttribute("aria-pressed", spinning.has(plane));
-  }).setAttribute("aria-pressed", spinning.has(plane));
+function showSpin() {
+  for (const b of $("planes").children) b.setAttribute("aria-pressed", spinning.has(b.textContent));
+  $("spin").textContent = spinOn && spinning.size ? "Stop spinning" : "Start spinning";
 }
+
+for (const plane of ["XY", "XZ", "YZ", "XW", "YW", "ZW"]) {
+  addButton("planes", plane, () => {
+    // Choosing a plane also starts it, so the click always shows something.
+    if (!spinning.delete(plane)) {
+      spinning.add(plane);
+      spinOn = true;
+    }
+    showSpin();
+  });
+}
+
+$("spin").addEventListener("click", () => {
+  spinOn = !(spinOn && spinning.size);
+  if (spinOn && !spinning.size) spinning.add("XW");
+  if (!spinOn) glide = null;
+  showSpin();
+});
+showSpin();
 
 for (const [key, label] of [["3d", "Turn in 3D"], ["4d", "Turn in 4D"], ["move", "Move"]]) {
   addButton("modes", label, (b) => {
@@ -342,12 +360,14 @@ for (const [name, colours] of Object.entries(PALETTES)) {
 }
 $("palettes").firstChild.click();
 
-for (const key of ["glow", "faces"]) {
+for (const key of ["glow", "faces", "lines"]) {
   $(key).value = look[key];
   $(key).addEventListener("input", () => { look[key] = +$(key).value; });
 }
 
 $("reset").addEventListener("click", resetView);
+// Opening shows the original coordinates, so make the picture match them.
+$("editor").addEventListener("toggle", () => { if ($("editor").open) selectObject(selected); });
 $("restore").addEventListener("click", () => selectObject(selected));
 
 $("coords").addEventListener("input", () => {

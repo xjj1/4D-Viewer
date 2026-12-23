@@ -28,11 +28,14 @@ The scripts load in this order and share global names. They are plain scripts, n
 2. `renderer.js` defines `createRenderer(canvas)`, which holds all WebGL code and shaders.
 3. `viewer.js` holds the state, 4D maths, dragging and controls, and runs the frame loop.
 
-Each frame:
+When an object is selected, `viewer.js` centres and scales its points and sends them to the graphics card once (`setShape`). For each frame it only sends a 4×4 rotation matrix. The rest happens in the shaders in `renderer.js`:
 
-1. `viewer.js` turns every point with a 4×4 rotation matrix, then projects it from 4D to 3D. Each projected point is `[x, y, z, k]`, where `k = EYE_W / (EYE_W - w)` is the 4D perspective scale.
-2. `renderer.js` draws edges as lit tubes, points as balls, and faces as see-through sheets that add light, so they need no sorting. The shaders recover `w` from `k` to choose the colour.
-3. A blur chain adds the glow, and a final pass compresses brightness while keeping colours saturated.
+1. Every point is turned, then projected from 4D to 3D. A projected point is `[x, y, z, k]`, where `k = EYE_W / (EYE_W - w)` is the 4D perspective scale. The shaders recover `w` from `k` to choose the colour.
+2. Edges are drawn as lit tubes and points as balls.
+3. Faces are drawn in any order into two separate images: a weighted sum of their colours, in which nearer faces count far more, and how much light gets through. This is weighted blended order-independent transparency. It avoids sorting, but is an approximation: faces very close together blend a little even when nearly solid.
+4. The two are combined, a blur chain adds the glow, and a final pass compresses brightness while keeping colours saturated.
+
+Curved surfaces carry `slopes`: two 4D directions along the surface at every point. The shader projects them to get smooth shading. If you edit a curved shape's coordinates in the panel, its slopes no longer apply, so it is shaded flat.
 
 `main.go` embeds the page files in the exe, serves them on a random port on 127.0.0.1, and opens an Edge or Chrome app window with a temporary profile. Closing the window ends the program and deletes the profile.
 
@@ -43,9 +46,10 @@ Each frame:
 - **The first browser process ending does not mean the window closed.** When a new exe is first opened from Explorer, Windows sets `__COMPAT_LAYER`, and Edge restarts itself if it inherits that. `main.go` removes the variable and also waits for every process in its job object. To test the launcher, open a freshly built exe through Explorer, because later starts and starts from a terminal do not show the problem.
 - **New page files must be added to the `//go:embed` line** in `main.go`, or they will be missing from the exe.
 - **Edges and faces** are worked out automatically for small regular shapes. Shapes from generator functions supply their own, except the 600-cell, which uses the automatic ones.
-- **`smooth: true`** is for curved shapes: thin lines, no balls, and a different face brightness.
+- **`smooth: true`** is for curved shapes: thin lines, no balls, and no fading of faces by their number.
+- **The coordinate editor is only filled while it is open.** Laying out tens of thousands of lines takes the browser over half a second.
 - **Editing coordinates in the panel** cannot change the number of points to more than 600, because finding edges compares every pair.
-- **The browser pane or a hidden tab can throttle the frame rate.** Time `draw()` followed by `readPixels` to measure real speed.
+- **The browser pane or a hidden tab can throttle the frame rate.** Measure in a normal, visible window. All shapes ran at 60 fps on a GTX 1070 Ti.
 
 ## Check and build
 

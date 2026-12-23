@@ -1,13 +1,14 @@
 "use strict";
 
-// WebGL2 renderer. It receives points already projected from 4D to 3D as
-// [x, y, z, k] in one flat Float32Array, plus flat arrays of vertex indices for
-// the edges (pairs) and triangles (triples). Here k is the 4D perspective scale eyeW / (eyeW - w).
-// k varies linearly along projected edges and faces, so shaders can recover
-// the exact w at every pixel from it.
+// WebGL2 renderer. The shape's 4D points are sent to the graphics card once;
+// its shaders do the turning and the projection to 3D for every frame.
 //
-// Each frame: lit tubes and spheres -> additive glass faces -> blur chain for
-// the glow -> tone mapping to the screen.
+// A projected point is [x, y, z, k], where k = eyeW / (eyeW - w) is the 4D
+// perspective scale. k varies linearly along projected edges and faces, so
+// shaders can recover the exact w at every pixel from it.
+//
+// Each frame: lit tubes and balls -> see-through faces -> the two combined ->
+// blur chain for the glow -> tone mapping to the screen.
 
 const COMMON = `#version 300 es
 precision highp float;
@@ -26,7 +27,13 @@ vec3 ramp(float t) {
 `;
 
 const PROJECT = `
+uniform mat4 uTurn;
 uniform vec2 uScale, uPan;
+vec4 to3D(vec4 p) {
+  vec4 q = uTurn * p;
+  float k = uEyeW / (uEyeW - q.w);
+  return vec4(q.xyz * k, k);
+}
 vec4 toClip(vec3 p) {
   float d = uEyeZ - p.z, persp = d / uEyeZ;
   const float n = 0.5, f = 14.0;
@@ -62,11 +69,12 @@ uniform float uRadius;
 out vec3 vPos, vNormal;
 out float vK;
 void main() {
-  vec3 axis = aEnd.xyz - aStart.xyz;
+  vec4 start = to3D(aStart), end = to3D(aEnd);
+  vec3 axis = end.xyz - start.xyz;
   axis = length(axis) > 1e-6 ? normalize(axis) : vec3(0.0, 0.0, 1.0);
   vec3 side = normalize(cross(axis, abs(axis.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0)));
   vec3 up = cross(axis, side);
-  vec4 p = mix(aStart, aEnd, aShape.z);
+  vec4 p = mix(start, end, aShape.z);
   vNormal = side * aShape.x + up * aShape.y;
   vK = p.w;
   vPos = p.xyz + vNormal * uRadius * p.w;
@@ -80,41 +88,63 @@ uniform float uRadius;
 out vec3 vPos, vNormal;
 out float vK;
 void main() {
+  vec4 centre = to3D(aCentre);
   vNormal = aShape;
-  vK = aCentre.w;
-  vPos = aCentre.xyz + aShape * uRadius * vK;
+  vK = centre.w;
+  vPos = centre.xyz + aShape * uRadius * vK;
   gl_Position = toClip(vPos);
 }`;
 
 const FACE_VERTEX = COMMON + PROJECT + `
 layout(location = 0) in vec4 aPoint;
-out vec3 vPos;
+layout(location = 1) in vec4 aSlopeU;   // directions along the surface, zero if unknown
+layout(location = 2) in vec4 aSlopeV;
+out vec3 vPos, vNormal;
 out float vK;
+// How a 4D direction at a point appears after the projection to 3D.
+vec3 slopeTo3D(vec4 slope, vec4 p) {
+  vec4 s = uTurn * slope;
+  return s.xyz * p.w + p.xyz * p.w / uEyeW * s.w;
+}
 void main() {
-  vPos = aPoint.xyz;
-  vK = aPoint.w;
+  vec4 p = to3D(aPoint);
+  vPos = p.xyz;
+  vK = p.w;
+  vNormal = cross(slopeTo3D(aSlopeU, p), slopeTo3D(aSlopeV, p));
   gl_Position = toClip(vPos);
 }`;
 
+// Faces overlap in any order, so instead of sorting them, this collects a
+// weighted average of their colours in which nearer faces count far more, and
+// separately how much light gets through all of them. Both sums are the same
+// whatever the drawing order.
 const FACE_FRAGMENT = COMMON + `
-in vec3 vPos;
+in vec3 vPos, vNormal;
 in float vK;
-uniform float uStrength;
-out vec4 outColor;
+uniform float uOpacity;
+layout(location = 0) out vec4 outColor;    // rgb: weighted colour, a: light let through
+layout(location = 1) out vec4 outWeight;
 void main() {
-  vec3 n = cross(dFdx(vPos), dFdy(vPos));
+  vec3 n = vNormal;
+  if (dot(n, n) < 1e-8) n = cross(dFdx(vPos), dFdy(vPos));
   n /= max(length(n), 1e-12);
   vec3 v = normalize(vec3(0.0, 0.0, uEyeZ) - vPos);
   if (dot(n, v) < 0.0) n = -n;
   float facing = clamp(dot(n, v), 0.0, 1.0);
   float t = depth4(vK);
   float rim = pow(1.0 - facing, 2.5);
+  vec3 key = normalize(vec3(-0.5, 0.8, 0.7));
+  float light = 0.28 + 0.5 * max(dot(n, key), 0.0) + 0.55 * rim;
   // Thin-film sheen: the hue shifts with the viewing angle, like a soap bubble.
   vec3 film = ramp(0.5 + 0.5 * cos(6.2832 * (facing * 1.3 + t * 0.5)));
-  vec3 c = mix(ramp(t), film, 0.45) * (0.035 + 0.22 * rim);
-  vec3 key = normalize(vec3(-0.5, 0.8, 0.7));
-  c += ramp(t) * 0.12 * pow(max(dot(n, normalize(key + v)), 0.0), 40.0);
-  outColor = vec4(c * uStrength, 0.0);
+  vec3 c = mix(ramp(t), film, 0.35) * light;
+  c += ramp(t) * 0.5 * pow(max(dot(n, normalize(key + v)), 0.0), 40.0);
+  c *= mix(0.55, 1.0, smoothstep(-1.6, 0.8, vPos.z));
+  // A sheet seen edge-on is thicker along the line of sight.
+  float opacity = 1.0 - pow(1.0 - uOpacity, 1.0 + 2.0 * rim);
+  float weight = opacity * exp(5.0 * clamp(vPos.z, -1.8, 1.8));
+  outColor = vec4(c * weight, opacity);
+  outWeight = vec4(weight, 0.0, 0.0, opacity);
 }`;
 
 const SCREEN_VERTEX = `#version 300 es
@@ -122,6 +152,17 @@ out vec2 vUv;
 void main() {
   vUv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
   gl_Position = vec4(vUv * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const COMBINE_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uImage, uFaceColor, uFaceWeight;
+out vec4 outColor;
+void main() {
+  vec4 sum = texture(uFaceColor, vUv);
+  vec3 faces = sum.rgb / max(texture(uFaceWeight, vUv).r, 1e-7);
+  outColor = vec4(mix(faces, texture(uImage, vUv).rgb, sum.a), 1.0);
 }`;
 
 const BLUR_FRAGMENT = `#version 300 es
@@ -198,6 +239,7 @@ function createRenderer(canvas) {
   const tube = program(TUBE_VERTEX, SOLID_FRAGMENT);
   const ball = program(BALL_VERTEX, SOLID_FRAGMENT);
   const face = program(FACE_VERTEX, FACE_FRAGMENT);
+  const combine = program(SCREEN_VERTEX, COMBINE_FRAGMENT);
   const blur = program(SCREEN_VERTEX, BLUR_FRAGMENT);
   const final = program(SCREEN_VERTEX, FINAL_FRAGMENT);
 
@@ -226,50 +268,59 @@ function createRenderer(canvas) {
     return new Float32Array(out);
   }
 
-  // `shape` is a fixed mesh; `live` is rewritten every frame, as vec4 attributes.
-  function mesh(shape, liveAttributes) {
+  // One mesh drawn many times: once for each group of `attributes` vec4s.
+  function instanced(shape, attributes) {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
-    if (shape) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ARRAY_BUFFER, shape, gl.STATIC_DRAW);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, shape, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    const places = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, places);
+    for (let i = 0; i < attributes; i++) {
+      gl.enableVertexAttribArray(i + 1);
+      gl.vertexAttribPointer(i + 1, 4, gl.FLOAT, false, attributes * 16, i * 16);
+      gl.vertexAttribDivisor(i + 1, 1);
     }
-    const live = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, live);
-    for (let i = 0; i < liveAttributes; i++) {
-      const slot = i + (shape ? 1 : 0);
-      gl.enableVertexAttribArray(slot);
-      gl.vertexAttribPointer(slot, 4, gl.FLOAT, false, liveAttributes * 16, i * 16);
-      if (shape) gl.vertexAttribDivisor(slot, 1);
-    }
-    gl.bindVertexArray(null);
-    return { vao, live, vertices: shape ? shape.length / 3 : 0, data: new Float32Array(0) };
+    return { vao, places, vertices: shape.length / 3, count: 0 };
   }
 
-  const tubes = mesh(tubeShape(), 2);
-  const balls = mesh(ballShape(), 1);
-  const faces = mesh(null, 1);
+  const tubes = instanced(tubeShape(), 2);
+  const balls = instanced(ballShape(), 1);
   const empty = gl.createVertexArray();
 
-  // Send the points in the order given by `indices`, or as they are without it.
-  function upload(m, points, indices) {
-    let data = points;
-    if (indices) {
-      if (m.data.length !== indices.length * 4) m.data = new Float32Array(indices.length * 4);
-      data = m.data;
-      for (let i = 0, o = 0; i < indices.length; i++) {
-        const p = indices[i] * 4;
-        data[o++] = points[p];
-        data[o++] = points[p + 1];
-        data[o++] = points[p + 2];
-        data[o++] = points[p + 3];
-      }
+  const faces = { vao: gl.createVertexArray(), points: gl.createBuffer(), slopes: gl.createBuffer(), order: gl.createBuffer(), count: 0 };
+  gl.bindVertexArray(faces.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, faces.points);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, faces.slopes);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces.order);
+  gl.bindVertexArray(null);
+
+  // points: 4 numbers each. edges: 2 indices each. triangles: 3 indices each.
+  // slopes: 8 numbers for each point, or null to shade every triangle flat.
+  function setShape({ points, edges, triangles, slopes }) {
+    const ends = new Float32Array(edges.length * 4);
+    edges.forEach((p, i) => ends.set(points.subarray(p * 4, p * 4 + 4), i * 4));
+    gl.bindVertexArray(null);
+    for (const [buffer, data] of [[tubes.places, ends], [balls.places, points], [faces.points, points], [faces.slopes, slopes || new Float32Array(0)]]) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     }
-    gl.bindVertexArray(m.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, m.live);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.bindVertexArray(faces.vao);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
+    for (const slot of [1, 2]) {
+      if (slopes) gl.enableVertexAttribArray(slot);
+      else gl.disableVertexAttribArray(slot);
+    }
+    gl.bindVertexArray(null);
+    tubes.count = edges.length / 2;
+    balls.count = points.length / 4;
+    faces.count = triangles.length;
   }
 
   // ---------- Render targets ----------
@@ -292,27 +343,40 @@ function createRenderer(canvas) {
 
   function resize(w, h) {
     if (targets) {
-      for (const t of [targets.image, ...targets.glow]) {
+      for (const t of [targets.image, targets.faceColor, targets.faceWeight, targets.combined, ...targets.glow]) {
         gl.deleteTexture(t.texture);
         gl.deleteFramebuffer(t.buffer);
       }
       targets.parts.forEach((r) => gl.deleteRenderbuffer(r));
       gl.deleteFramebuffer(targets.scene);
+      gl.deleteFramebuffer(targets.sheets);
     }
-    const scene = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
-    const parts = [[format, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]].map(([f, slot]) => {
+    const parts = [];
+    const attach = (f, slot) => {
       const r = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, r);
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, f, w, h);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, slot, gl.RENDERBUFFER, r);
+      parts.push(r);
       return r;
-    });
+    };
+    const scene = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
+    attach(format, gl.COLOR_ATTACHMENT0);
+    const depth = attach(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
+    // The faces share the depth of the solid parts, so those can hide them.
+    const sheets = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sheets);
+    attach(format, gl.COLOR_ATTACHMENT0);
+    attach(format, gl.COLOR_ATTACHMENT1);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     const glow = [];
     for (let i = 1; i <= 6; i++) {
       glow.push(textureTarget(Math.max(1, w >> i), Math.max(1, h >> i)));
     }
-    targets = { scene, parts, image: textureTarget(w, h), glow, w, h };
+    const full = () => textureTarget(w, h);
+    targets = { scene, sheets, parts, image: full(), faceColor: full(), faceWeight: full(), combined: full(), glow, w, h };
   }
 
   // ---------- Frame ----------
@@ -325,17 +389,35 @@ function createRenderer(canvas) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  // view: { scale: [x, y], pan: [x, y] } in clip units
-  // look: { ramp: 12 numbers, glow, faces, smooth }
-  function draw(points, edges, triangles, view, look, eyeW, eyeZ) {
+  // Average the samples of one multisampled attachment into a texture.
+  function resolve(from, attachment, to) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+    gl.readBuffer(attachment);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.buffer);
+    gl.blitFramebuffer(0, 0, to.w, to.h, 0, 0, to.w, to.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  }
+
+  function bindTextures(prog, textures) {
+    Object.entries(textures).forEach(([name, t], i) => {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, t.texture);
+      gl.uniform1i(prog.at(name), i);
+    });
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  // view: { turn: 16 numbers by column, scale: [x, y], pan: [x, y], eyeW, eyeZ }
+  // look: { ramp: 12 numbers, glow, faces: 0 to 1, lines, smooth }
+  function draw(view, look) {
     if (!targets || gl.isContextLost()) return;
-    const { w, h, scene, image, glow } = targets;
+    const { w, h, scene, sheets, image, faceColor, faceWeight, combined, glow } = targets;
 
     const use = (prog, radius) => {
       gl.useProgram(prog.p);
       gl.uniform3fv(prog.at("uRamp"), look.ramp);
-      gl.uniform1f(prog.at("uEyeW"), eyeW);
-      gl.uniform1f(prog.at("uEyeZ"), eyeZ);
+      gl.uniform1f(prog.at("uEyeW"), view.eyeW);
+      gl.uniform1f(prog.at("uEyeZ"), view.eyeZ);
+      gl.uniformMatrix4fv(prog.at("uTurn"), false, view.turn);
       gl.uniform2fv(prog.at("uScale"), view.scale);
       gl.uniform2fv(prog.at("uPan"), view.pan);
       if (radius) gl.uniform1f(prog.at("uRadius"), radius);
@@ -350,33 +432,47 @@ function createRenderer(canvas) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     // Slimmer lines for busy shapes.
-    const radius = look.smooth ? 0.005 : edges.length > 1000 ? 0.0045 : edges.length > 120 ? 0.0085 : 0.013;
-    upload(tubes, points, edges);
+    const usual = look.smooth ? 0.005 : tubes.count > 500 ? 0.0045 : tubes.count > 60 ? 0.0085 : 0.013;
+    const radius = usual * look.lines;
+    gl.bindVertexArray(tubes.vao);
     use(tube, radius);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, tubes.vertices, edges.length / 2);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, tubes.vertices, tubes.count);
     if (!look.smooth) {
-      upload(balls, points);
+      gl.bindVertexArray(balls.vao);
       use(ball, radius * 2.5);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, balls.vertices, points.length / 4);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, balls.vertices, balls.count);
     }
+    resolve(scene, gl.COLOR_ATTACHMENT0, image);
 
-    // Adding light needs no sorting, so faces can pass through each other.
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    if (look.faces > 0 && triangles.length) {
+    let picture = image;
+    if (look.faces > 0 && faces.count) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sheets);
+      gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 1]);
+      gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 1]);
       gl.depthMask(false);
-      upload(faces, points, triangles);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
       use(face);
-      // Many separate faces overlap more, so each is fainter. The small pieces of
-      // a curved surface lie side by side instead.
-      const strength = look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / triangles.length));
-      gl.uniform1f(face.at("uStrength"), look.faces * strength);
-      gl.drawArrays(gl.TRIANGLES, 0, triangles.length);
-    }
+      // Never fully solid. Shapes with many separate faces have more of them in
+      // front of each other, so each is fainter, less so towards the solid end.
+      const s = look.faces, share = look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / faces.count));
+      gl.uniform1f(face.at("uOpacity"), 1 - (1 - 0.95 * s * s) ** (share + (1 - share) * s));
+      gl.bindVertexArray(faces.vao);
+      gl.vertexAttrib4f(1, 0, 0, 0, 0);
+      gl.vertexAttrib4f(2, 0, 0, 0, 0);
+      gl.drawElements(gl.TRIANGLES, faces.count, gl.UNSIGNED_INT, 0);
+      gl.disable(gl.BLEND);
+      resolve(sheets, gl.COLOR_ATTACHMENT0, faceColor);
+      resolve(sheets, gl.COLOR_ATTACHMENT1, faceWeight);
 
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, image.buffer);
-    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.disable(gl.DEPTH_TEST);
+      gl.bindVertexArray(empty);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, combined.buffer);
+      gl.useProgram(combine.p);
+      bindTextures(combine, { uImage: image, uFaceColor: faceColor, uFaceWeight: faceWeight });
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      picture = combined;
+    }
 
     // Glow: shrink step by step, then add the blurred levels back together.
     gl.disable(gl.DEPTH_TEST);
@@ -385,27 +481,25 @@ function createRenderer(canvas) {
     gl.activeTexture(gl.TEXTURE0);
     gl.useProgram(blur.p);
     gl.uniform1i(blur.at("uImage"), 0);
-    glow.forEach((t, i) => drawBlur(i ? glow[i - 1] : image, t));
+    glow.forEach((t, i) => drawBlur(i ? glow[i - 1] : picture, t));
     gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
     for (let i = glow.length - 1; i > 0; i--) drawBlur(glow[i], glow[i - 1]);
     gl.disable(gl.BLEND);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
     gl.useProgram(final.p);
-    gl.bindTexture(gl.TEXTURE_2D, image.texture);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, glow[0].texture);
-    gl.uniform1i(final.at("uImage"), 0);
-    gl.uniform1i(final.at("uGlowImage"), 1);
+    bindTextures(final, { uImage: picture, uGlowImage: glow[0] });
     gl.uniform1f(final.at("uGlow"), look.glow / glow.length * 1.6);
     gl.uniform1f(final.at("uAspect"), w / h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     // Unbind so the next frame never reads a texture it is drawing into.
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    for (const unit of [gl.TEXTURE2, gl.TEXTURE1, gl.TEXTURE0]) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
   }
 
-  return { resize, draw };
+  return { setShape, resize, draw };
 }

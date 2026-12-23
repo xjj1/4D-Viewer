@@ -31,7 +31,7 @@ There are 18 objects: the 13 pictured here, plus the 5-cell, the 16-cell, the 3â
 | Scroll or pinch | Zoom |
 | Arrow keys (Shift for 4D) | Turn in steps, after clicking the picture |
 
-The panel can switch plain dragging to 4D turning or moving. It also has an automatic spin for each of the six rotation planes, three colour palettes, and sliders for the glow and the faces.
+The panel can switch plain dragging to 4D turning or moving. It also has three colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines, and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning.
 
 Colour shows the fourth coordinate, w. In the default palette, blue is far and red is near.
 
@@ -51,10 +51,11 @@ Objects are arrays of `[x, y, z, w]` coordinates in [`objects.js`](objects.js). 
 | `edges` | Optional pairs of vertex indices. By default the closest points are joined |
 | `faces` | Optional loops of vertex indices. By default triangles of edges are filled, or flat four-sided loops if there are none |
 | `smooth` | Optional. `true` draws thin lines and no dots, for curved shapes |
+| `shape` | Instead of `vertices`, `edges` and `faces`: a function that returns them, called when the object is first selected |
 
 For curved shapes, `surface()` and `loop()` in the same file generate the coordinates from a formula. `duoprism(p, q)` makes a duoprism from any two polygons.
 
-You can also edit the coordinates in the panel while the viewer is running. Those changes are not saved.
+You can also open "Edit coordinates" in the panel and change them while the viewer is running. Those changes are not saved.
 
 ## Build the exe
 
