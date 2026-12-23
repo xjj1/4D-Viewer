@@ -40,6 +40,7 @@ Each frame:
 
 - **Rebuild the exe after any page change.** `dist/4D Viewer.exe` is committed on purpose, so rebuild it before committing. Each committed version adds a few MB to the history.
 - **Close the viewer before building.** If it is running, Go keeps the old exe as `4D Viewer.exe~`. Delete that file; do not commit it.
+- **The first browser process ending does not mean the window closed.** When a new exe is first opened from Explorer, Windows sets `__COMPAT_LAYER`, and Edge restarts itself if it inherits that. `main.go` removes the variable and also waits for every process in its job object. To test the launcher, open a freshly built exe through Explorer, because later starts and starts from a terminal do not show the problem.
 - **New page files must be added to the `//go:embed` line** in `main.go`, or they will be missing from the exe.
 - **Edges and faces** are worked out automatically for small regular shapes. Shapes from generator functions supply their own, except the 600-cell, which uses the automatic ones.
 - **`smooth: true`** is for curved shapes: thin lines, no balls, and a different face brightness.

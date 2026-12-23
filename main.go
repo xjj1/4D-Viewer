@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -43,7 +44,7 @@ func run() error {
 	go http.Serve(listener, http.FileServerFS(page))
 
 	// A separate, throwaway profile keeps this window apart from the user's own
-	// browser, so its process lasts exactly as long as the window.
+	// browser, so its processes last exactly as long as the window.
 	profile, err := os.MkdirTemp("", "4d-viewer-")
 	if err != nil {
 		return fmt.Errorf("Could not create a temporary folder: %w", err)
@@ -60,11 +61,65 @@ func run() error {
 		"--disable-extensions",
 		"--disable-sync",
 	)
+	cmd.Env = withoutCompatLayer(os.Environ())
+	job := joinJob()
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("Could not open the viewer window: %w", err)
 	}
 	cmd.Wait() // the browser's exit code says nothing useful here
+	waitForOthers(job)
 	return nil
+}
+
+// Windows sets __COMPAT_LAYER when a new exe is first opened from Explorer.
+// Edge restarts itself if it inherits that, which delays the window.
+func withoutCompatLayer(env []string) []string {
+	var kept []string
+	for _, v := range env {
+		if !strings.HasPrefix(strings.ToUpper(v), "__COMPAT_LAYER=") {
+			kept = append(kept, v)
+		}
+	}
+	return kept
+}
+
+var kernel32 = syscall.NewLazyDLL("kernel32.dll")
+
+// joinJob puts this program in a new job object, which every process it starts
+// then belongs to, as do the processes those start. Returns 0 if that fails.
+func joinJob() uintptr {
+	job, _, _ := kernel32.NewProc("CreateJobObjectW").Call(0, 0)
+	if job == 0 {
+		return 0
+	}
+	self, _ := syscall.GetCurrentProcess()
+	if ok, _, _ := kernel32.NewProc("AssignProcessToJobObject").Call(job, uintptr(self)); ok == 0 {
+		return 0
+	}
+	return job
+}
+
+// waitForOthers returns once this program is the only one left in the job. The
+// first browser process ending is not enough: browsers sometimes restart
+// themselves, and the page must stay available to the new process.
+func waitForOthers(job uintptr) {
+	if job == 0 {
+		return
+	}
+	// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+	var info struct {
+		times                                 [4]int64
+		pageFaults, total, active, terminated uint32
+	}
+	const basicAccounting = 1
+	query := kernel32.NewProc("QueryInformationJobObject")
+	for {
+		ok, _, _ := query.Call(job, basicAccounting, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), 0)
+		if ok == 0 || info.active <= 1 {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 func findBrowser() string {
