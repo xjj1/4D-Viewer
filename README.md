@@ -18,8 +18,10 @@ Drag to rotate four-dimensional objects, in 3D and through the fourth dimension.
 | Knotted sphere | Fractal 5-cell | Hyperchaos |
 | ![Star 120-cell](docs/screenshots/star-120-cell.png) | ![Tiger](docs/screenshots/tiger.png) | ![Slice of the tiger](docs/screenshots/tiger-slice.png) |
 | Star 120-cell | Tiger | The same tiger, sliced |
+| ![Möbius band](docs/screenshots/mobius-band.png) | ![Spheritorus](docs/screenshots/spheritorus.png) | ![Hopf flower as bubbles](docs/screenshots/hopf-flower.png) |
+| Möbius band | Spheritorus | Hopf flower, as bubbles |
 
-There are 26 objects: the 18 pictured here, plus the 5-cell, the 16-cell, the snub 24-cell, the 3–3 and 3–8 duoprisms, the light cone, and the graphs of complex z² and the complex exponential. They include all six regular 4D shapes.
+There are 29 objects: the 21 pictured here, plus the 5-cell, the 16-cell, the snub 24-cell, the 3–3 and 3–8 duoprisms, the light cone, and the graphs of complex z² and the complex exponential. They include all six regular 4D shapes.
 
 ## Run it
 
@@ -35,7 +37,7 @@ There are 26 objects: the 18 pictured here, plus the 5-cell, the 16-cell, the sn
 | Scroll or pinch | Zoom |
 | Arrow keys (Shift for 4D) | Turn in steps, after clicking the picture |
 
-The panel can switch plain dragging to 4D turning or moving. It also has six colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines (from none, unless the faces are invisible too), and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning.
+The panel can switch plain dragging to 4D turning or moving. It also has six colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines (from none, unless the faces are invisible too), and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning. The one in the top corner fills the screen with the picture; press Esc or the button again to leave.
 
 ### Slices
 
@@ -58,6 +60,10 @@ Tick **Show as bubbles** to blow the object up like a balloon onto a 4D sphere a
 ![The tesseract unfolded into a cross](docs/screenshots/unfolded.png)
 
 A cardboard cube can be cut open and laid flat as six squares. In the same way, the tesseract's **Unfold** slider opens it into eight ordinary cubes, the cross in Salvador Dalí's *Crucifixion (Corpus Hypercubus)*. While it is open, it only turns in 3D unless you choose other planes.
+
+### Slow graphics cards
+
+The small dial at the top of the picture sets the quality. On Auto it starts high and steps down until the picture runs at about 30 frames per second or more. Lower levels use fewer pixels, less edge smoothing and simpler lines. You can also choose Medium or Low yourself. If there is no usable graphics card, Edge draws with the processor, and Auto then starts at the lowest level.
 
 Colour shows the fourth coordinate, w. In the default palette, blue is far and red is near.
 

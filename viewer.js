@@ -184,6 +184,7 @@ function stopFolding() {
 
 function selectObject(i) {
   selected = i;
+  forgetSpeed();
   const o = OBJECTS[i];
   setUnfolded(0);
   stopFolding();
@@ -240,6 +241,61 @@ let renderer = null;
 let width = 0, height = 0;
 let screenScale = 0;           // the devicePixelRatio the picture was made for
 
+// ---------- Quality ----------
+
+// Auto starts high and goes down while the picture is too slow. It aims for 30
+// frames per second, not 60, because browsers limit it to 30 to save a battery.
+const TOO_SLOW = 36;           // milliseconds for one frame
+let autoQuality = true;
+let quality = 0;               // which of QUALITY
+let frameTimes = [];
+let slowSpells = 0;
+let retry = { allowed: false, since: 0 };
+const failures = QUALITY.map(() => 0);
+
+function setQuality(level) {
+  quality = level;
+  frameTimes = [];
+  slowSpells = 0;
+  retry.since = performance.now();
+  bubbles = undefined;
+  if (renderer) {
+    renderer.setQuality(QUALITY[level]);
+    resize();
+  }
+  showQuality();
+}
+
+function showQuality() {
+  $("quality").value = autoQuality ? "auto" : quality;
+  $("quality").options[0].textContent = autoQuality ? `Auto (now ${QUALITY[quality].name.toLowerCase()})` : "Auto";
+}
+
+function watchSpeed(time) {
+  if (!autoQuality || !renderer) return;
+  frameTimes.push(time);
+  if (frameTimes.length < 5 || frameTimes.reduce((a, b) => a + b) < 700) return;
+  // The middle value, so that a single hiccup does not count.
+  const usual = frameTimes.sort((a, b) => a - b)[frameTimes.length >> 1];
+  frameTimes = [];
+  slowSpells = usual > TOO_SLOW ? slowSpells + 1 : 0;
+  if (slowSpells && quality < QUALITY.length - 1 && (slowSpells > 1 || usual > 120)) {
+    failures[quality]++;
+    retry.allowed = false;
+    setQuality(quality + 1);
+  } else if (!slowSpells && retry.allowed && quality > 0 && failures[quality - 1] < 2 && performance.now() - retry.since > 4000) {
+    setQuality(quality - 1);   // another object may be lighter
+  }
+}
+
+// The object or the view changed, so earlier times say nothing about it.
+function forgetSpeed() {
+  frameTimes = [];
+  slowSpells = 0;
+  retry = { allowed: true, since: performance.now() };
+}
+document.addEventListener("visibilitychange", () => { frameTimes = []; });
+
 function startRenderer() {
   try {
     renderer = createRenderer(canvas);
@@ -248,12 +304,17 @@ function startRenderer() {
     renderer = null;
   }
   $("unsupported").hidden = !!renderer;
+  if (renderer) {
+    if (autoQuality && renderer.software) quality = QUALITY.length - 1;
+    renderer.setQuality(QUALITY[quality]);
+  }
+  showQuality();
 }
 
 function resize() {
   const box = canvas.getBoundingClientRect();
   screenScale = window.devicePixelRatio;
-  const dpr = Math.min(2, screenScale || 1);
+  const dpr = Math.min(QUALITY[quality].pixels, screenScale || 1);
   width = Math.max(1, box.width);
   height = Math.max(1, box.height);
   canvas.width = Math.max(1, Math.round(width * dpr));
@@ -287,7 +348,7 @@ function draw() {
     renderer.setSlice(slicer(orientation, position));
   }
   if (wantBubbles && bubbles === undefined) {
-    bubbles = makeBubbles(shape, look.smooth);
+    bubbles = makeBubbles(shape, look.smooth, QUALITY[quality].bubbles);
     if (bubbles) renderer.setBubbles(bubbles);
     $("noBubbles").hidden = !!bubbles;
   }
@@ -304,7 +365,12 @@ function draw() {
 }
 
 // The graphics card can drop the page's context, for example after sleep.
-canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); renderer = null; });
+canvas.addEventListener("webglcontextlost", (e) => {
+  e.preventDefault();
+  renderer = null;
+  // It can also happen when the card takes too long, so ask less of it.
+  if (autoQuality) setQuality(Math.min(quality + 1, QUALITY.length - 1));
+});
 canvas.addEventListener("webglcontextrestored", () => {
   startRenderer();
   if (renderer) renderer.setShape(shape);
@@ -314,7 +380,8 @@ canvas.addEventListener("webglcontextrestored", () => {
 
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  watchSpeed(now - last);
+  const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (window.devicePixelRatio !== screenScale) resize();   // moved to another screen
   if (!pointers.size) {
@@ -484,6 +551,23 @@ for (const [name, colours] of Object.entries(PALETTES)) {
 }
 $("palettes").firstChild.click();
 
+// Only the picture fills the screen, without the panel.
+$("full").hidden = !document.fullscreenEnabled;
+$("full").addEventListener("click", () => {
+  const change = document.fullscreenElement ? document.exitFullscreen() : document.querySelector("main").requestFullscreen();
+  change.catch(() => {});   // the browser may refuse
+});
+document.addEventListener("fullscreenchange", () => {
+  $("full").title = document.fullscreenElement ? "Leave full screen" : "Full screen";
+  $("full").setAttribute("aria-label", $("full").title);
+});
+
+$("quality").addEventListener("change", () => {
+  autoQuality = $("quality").value === "auto";
+  if (autoQuality) failures.fill(0);
+  setQuality(!autoQuality ? +$("quality").value : renderer && renderer.software ? QUALITY.length - 1 : 0);
+});
+
 for (const key of ["glow", "faces", "lines"]) {
   $(key).value = look[key];
   $(key).addEventListener("input", () => { look[key] = +$(key).value; });
@@ -493,6 +577,7 @@ $("slice").checked = false;
 $("sweep").checked = sweeping;
 function showView() {
   const slicing = $("slice").checked;
+  forgetSpeed();
   wantBubbles = $("bubbles").checked;
   $("slicing").hidden = !slicing;
   $("legend").hidden = slicing;

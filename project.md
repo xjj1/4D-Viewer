@@ -32,6 +32,8 @@ The scripts load in this order and share global names. They are plain scripts, n
 
 The tesseract has an `unfold` function in `objects.js`, which returns the eight hinged cubes for any opening from 0 to 1. `setUnfolded` in `viewer.js` swaps that in for the usual shape.
 
+The quality levels are in `QUALITY` in `renderer.js`. The menu offers only Auto, Medium and Low; Auto uses all four. In Auto, `watchSpeed` in `viewer.js` lowers the level after two slow spells in a row, and may try a higher one again after the object or view changes. To test without a graphics card, start Edge with `--disable-gpu`. Do not add `--enable-unsafe-swiftshader`: the processor drawing it switches to was about three times slower.
+
 When an object is selected, `viewer.js` centres and scales its points and sends them to the graphics card once (`setShape`). For each frame it only sends a 4×4 rotation matrix. The rest happens in the shaders in `renderer.js`:
 
 1. Every point is turned, then projected from 4D to 3D. A projected point is `[x, y, z, k]`, where `k = EYE_W / (EYE_W - w)` is the 4D perspective scale. The shaders recover `w` from `k` to choose the colour.

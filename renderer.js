@@ -154,6 +154,7 @@ const FACE_FRAGMENT = COMMON + `
 in vec3 vPos, vNormal;
 in float vK;
 uniform float uOpacity;
+uniform bool uPlain;   // no room for large numbers in the picture: count all faces alike
 layout(location = 0) out vec4 outColor;    // rgb: weighted colour, a: light let through
 layout(location = 1) out vec4 outWeight;
 void main() {
@@ -176,7 +177,7 @@ void main() {
   c *= mix(0.55, 1.0, smoothstep(-1.6, 0.8, vPos.z));
   // A sheet seen edge-on is thicker along the line of sight.
   float opacity = near * (1.0 - pow(1.0 - uOpacity, 1.0 + 2.0 * rim));
-  float weight = opacity * exp(5.0 * clamp(vPos.z, -1.8, 1.8));
+  float weight = opacity * (uPlain ? 0.15 : exp(5.0 * clamp(vPos.z, -1.8, 1.8)));
   outColor = vec4(c * weight, opacity);
   outWeight = vec4(weight, 0.0, 0.0, opacity);
 }`;
@@ -236,20 +237,36 @@ void main() {
   outColor = vec4(c, 1.0);
 }`;
 
+// What each level draws. pixels: picture pixels for each CSS pixel, at most what
+// the screen has. samples: edge smoothing. sides, rows, columns: roundness of
+// lines and dots. glow: number of blur steps. bubbles: fineness of that view.
+const QUALITY = [
+  { name: "High", pixels: 2, samples: 4, sides: 14, rows: 14, columns: 22, glow: 6, bubbles: 1 },
+  { name: "Medium", pixels: 1, samples: 4, sides: 8, rows: 8, columns: 12, glow: 6, bubbles: 1 },
+  { name: "Low", pixels: 0.75, samples: 2, sides: 6, rows: 6, columns: 8, glow: 5, bubbles: 0.5 },
+  { name: "Lowest", pixels: 0.5, samples: 0, sides: 4, rows: 4, columns: 6, glow: 4, bubbles: 0.5 },
+];
+
 function hexToLinear(hex) {
   return [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
 }
 
 // Returns null when the browser has no WebGL2.
 function createRenderer(canvas) {
-  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "high-performance" });
   if (!gl) return null;
 
   const hdr = gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float");
   const format = hdr ? gl.RGBA16F : gl.RGBA8;
   const pixelType = hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
   const sampleCounts = gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES);
-  const samples = Math.min(4, sampleCounts && sampleCounts.length ? sampleCounts[0] : 0);
+  const mostSamples = sampleCounts && sampleCounts.length ? sampleCounts[0] : 0;
+  let quality = QUALITY[0], samples = 0;
+
+  // Without a real graphics card the browser draws with the processor.
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const card = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  const software = /swiftshader|basic render|llvmpipe|software/i.test(card);
 
   function program(vertex, fragment) {
     const p = gl.createProgram();
@@ -279,7 +296,7 @@ function createRenderer(canvas) {
 
   // ---------- Geometry ----------
 
-  function tubeShape(sides = 14) {
+  function tubeShape(sides) {
     const out = [];
     for (let i = 0; i < sides; i++) {
       const [a, b] = [i, i + 1].map((n) => [Math.cos(n / sides * 2 * Math.PI), Math.sin(n / sides * 2 * Math.PI)]);
@@ -288,7 +305,7 @@ function createRenderer(canvas) {
     return new Float32Array(out);
   }
 
-  function ballShape(rows = 14, columns = 22) {
+  function ballShape(rows, columns) {
     const at = (r, c) => {
       const a = r / rows * Math.PI, b = c / columns * 2 * Math.PI;
       return [Math.sin(a) * Math.cos(b), Math.cos(a), Math.sin(a) * Math.sin(b)];
@@ -303,11 +320,11 @@ function createRenderer(canvas) {
   }
 
   // One mesh drawn many times: once for each group of `attributes` vec4s.
-  function instanced(shape, attributes) {
+  function instanced(attributes) {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, shape, gl.STATIC_DRAW);
+    const mesh = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     const places = gl.createBuffer();
@@ -317,7 +334,7 @@ function createRenderer(canvas) {
       gl.vertexAttribPointer(i + 1, 4, gl.FLOAT, false, attributes * 16, i * 16);
       gl.vertexAttribDivisor(i + 1, 1);
     }
-    return { vao, places, vertices: shape.length / 3, count: 0 };
+    return { vao, mesh, places, vertices: 0, count: 0 };
   }
 
   // Everything that is sent once: tubes, balls and faces with shared points.
@@ -331,11 +348,11 @@ function createRenderer(canvas) {
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces.order);
-    return { tubes: instanced(tubeShape(), 2), balls: instanced(ballShape(), 1), faces };
+    return { tubes: instanced(2), balls: instanced(1), faces };
   }
 
   const whole = shapeBuffers(), round = shapeBuffers();
-  const cut = { tubes: instanced(tubeShape(), 2), balls: instanced(ballShape(), 1) };
+  const cut = { tubes: instanced(2), balls: instanced(1) };
   const empty = gl.createVertexArray();
 
   cut.faces = { vao: gl.createVertexArray(), points: gl.createBuffer(), slopes: gl.createBuffer(), count: 0 };
@@ -346,6 +363,20 @@ function createRenderer(canvas) {
   gl.bindBuffer(gl.ARRAY_BUFFER, cut.faces.slopes);
   gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
+
+  // level: one of QUALITY. Call resize afterwards.
+  function setQuality(level) {
+    quality = level;
+    samples = Math.min(level.samples, mostSamples);
+    for (const [kind, shape] of [["tubes", tubeShape(level.sides)], ["balls", ballShape(level.rows, level.columns)]]) {
+      for (const group of [whole, round, cut]) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, group[kind].mesh);
+        gl.bufferData(gl.ARRAY_BUFFER, shape, gl.STATIC_DRAW);
+        group[kind].vertices = shape.length / 3;
+      }
+    }
+  }
+  setQuality(quality);
 
   // What createSlicer's function returns. Sent again for every frame.
   function setSlice({ ends, dots, surface, normals }) {
@@ -438,12 +469,20 @@ function createRenderer(canvas) {
     attach(format, gl.COLOR_ATTACHMENT1);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    const complete = [scene, sheets].every((buffer) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+      return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    });
     const glow = [];
-    for (let i = 1; i <= 6; i++) {
+    for (let i = 1; i <= quality.glow; i++) {
       glow.push(textureTarget(Math.max(1, w >> i), Math.max(1, h >> i)));
     }
     const full = () => textureTarget(w, h);
     targets = { scene, sheets, parts, image: full(), faceColor: full(), faceWeight: full(), combined: full(), glow, w, h };
+    if (!complete && samples && !gl.isContextLost()) {   // too much for this card
+      samples = 0;
+      resize(w, h);
+    }
   }
 
   // ---------- Frame ----------
@@ -508,7 +547,9 @@ function createRenderer(canvas) {
     // Lines can be turned off, but not when there would be nothing left to see:
     // thin ones stay, and only fade away as the faces become clear.
     const facesSeen = faces.count ? Math.min(1, Math.max(0, (look.faces - 0.1) / 0.25)) : 0;
-    const radius = usual * Math.max(look.lines, 0.2 * (1 - facesSeen));
+    let radius = usual * Math.max(look.lines, 0.2 * (1 - facesSeen));
+    // Without edge smoothing, lines thinner than a pixel break up into dashes.
+    if (!samples) radius = Math.max(radius, 1.1 / (view.scale[1] * h) * Math.min(1, radius / (usual * 0.2)));
     if (radius) {
       gl.bindVertexArray(tubes.vao);
       use(tube, radius);
@@ -535,6 +576,7 @@ function createRenderer(canvas) {
       // Never fully solid. Shapes with many separate faces have more of them in
       // front of each other, so each is fainter, less so towards the solid end.
       const share = look.slice || look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / whole.faces.count));
+      gl.uniform1i(face.at("uPlain"), hdr ? 0 : 1);
       gl.uniform1f(face.at("uOpacity"), 1 - (1 - 0.95 * s * s) ** (share + (1 - share) * s));
       gl.bindVertexArray(faces.vao);
       gl.vertexAttrib4f(1, 0, 0, 0, 0);
@@ -581,5 +623,5 @@ function createRenderer(canvas) {
     }
   }
 
-  return { setShape, setBubbles, setSlice, resize, draw };
+  return { software, setQuality, setShape, setBubbles, setSlice, resize, draw };
 }

@@ -34,6 +34,16 @@
   canvas:focus-visible { outline-offset: -3px; }
   #reset { width: 100%; margin-top: 6px; }
   #spin { position: absolute; right: 24px; bottom: 20px; width: 124px; background: var(--panel); }
+  .corner { position: absolute; right: 16px; top: 16px; display: flex; gap: 8px; }
+  .icon { position: relative; width: 32px; height: 32px; min-height: 0; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--soft); }
+  .icon:hover { border-color: var(--ink); color: var(--ink); }
+  .icon:has(:focus-visible) { outline: 2px solid var(--near); outline-offset: 2px; }
+  .icon svg { display: block; width: 20px; height: 20px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  label.icon { display: grid; }
+  #full .close, :fullscreen #full .open { display: none; }
+  :fullscreen #full .close { display: inline; }
+  /* The menu itself is invisible and lies over the icon. */
+  .icon select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font: inherit; font-size: 14px; color: var(--ink); background: var(--panel); }
   summary { margin: 24px 0 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
   textarea {
     display: block; width: 100%; height: 190px; resize: vertical; padding: 10px; font: 13px/1.5 Consolas, ui-monospace, monospace;
@@ -58,6 +68,7 @@
     .legend i { width: 160px; }
     #spin { right: 16px; bottom: 12px; }
     button { min-height: 42px; }
+    .icon { width: 42px; height: 42px; }
   }
 </style>
 </head>
@@ -67,6 +78,19 @@
   <p id="unsupported" hidden>This view needs WebGL 2. Turn on hardware acceleration or try another browser.</p>
   <div class="legend" id="legend"><i id="ramp"></i><div><span>far in w</span><span>near in w</span></div></div>
   <button type="button" id="spin"></button>
+  <div class="corner">
+  <label class="icon" title="Picture quality">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 18a9 9 0 1 1 15 0M12 14l4-5"/><circle cx="12" cy="14" r="1.6"/></svg>
+    <select id="quality" aria-label="Picture quality">
+      <option value="auto">Auto</option>
+      <option value="1">Medium</option>
+      <option value="2">Low</option>
+    </select>
+  </label>
+  <button type="button" class="icon" id="full" title="Full screen" aria-label="Full screen">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="open" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="close" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>
+  </button>
+  </div>
 </main>
 <aside>
   <h1>4D object viewer</h1>

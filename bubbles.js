@@ -12,8 +12,10 @@ const MOST_TRIANGLES = 70000;
 const TOO_CENTRAL = 0.1;         // of the object's radius
 
 // Takes and returns what the renderer's setShape needs. Null if the object goes
-// through its centre, because the centre has no place on the sphere.
-function makeBubbles(shape, smooth) {
+// through its centre, because the centre has no place on the sphere. fineness: 1
+// for the best quality, less for fewer pieces.
+function makeBubbles(shape, smooth, fineness = 1) {
+  const finest = FINEST / fineness, mostLines = MOST_LINES * fineness, mostTriangles = MOST_TRIANGLES * fineness;
   const { points, edges, triangles, corners } = shape;
   let central = false;
   const check = (x, y, z, w) => { if (x * x + y * y + z * z + w * w < TOO_CENTRAL ** 2) central = true; };
@@ -45,7 +47,7 @@ function makeBubbles(shape, smooth) {
   const lines = [];
   let total = 0;
   for (let i = 0; i < edges.length; i += 2) total += angle(edges[i], edges[i + 1]);
-  const piece = Math.max(FINEST, total / MOST_LINES);
+  const piece = Math.max(finest, total / mostLines);
   for (let i = 0; i < edges.length; i += 2) {
     const a = at(edges[i]), b = at(edges[i + 1]), n = Math.ceil(angle(edges[i], edges[i + 1]) / piece) || 1;
     for (let j = 0; j <= n; j++) {
@@ -60,7 +62,7 @@ function makeBubbles(shape, smooth) {
     const [a, b, c] = triangles.subarray(i, i + 3);
     widest = Math.max(widest, angle(a, b), angle(b, c), angle(c, a));
   }
-  const rows = Math.max(1, Math.min(Math.ceil(widest / FINEST), Math.floor(Math.sqrt(MOST_TRIANGLES * 3 / triangles.length))));
+  const rows = Math.max(1, Math.min(Math.ceil(widest / finest), Math.floor(Math.sqrt(mostTriangles * 3 / triangles.length))));
   const small = [];
   for (let i = 0; i < triangles.length; i += 3) {
     const [a, b, c] = [0, 1, 2].map((k) => at(triangles[i + k]));

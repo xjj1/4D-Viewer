@@ -512,6 +512,36 @@ function unfoldedTesseract(open) {
   return { vertices, edges, faces, cells };
 }
 
+// A Moebius band whose single edge is a perfect circle, made of half circles.
+const mobiusBand = () => surface((u, v) => {
+  const a = PI * u, b = PI * v;
+  return [cos(b) * cos(a), cos(b) * sin(a), sin(b) * cos(2 * a), sin(b) * sin(2 * a)];
+}, { nu: 160, nv: 120, every: 10, closeU: "flip" });
+
+// A ball carried around a circle. Placed so that the usual spin changes its slice
+// from a doughnut to two balls.
+const spheritorusPoint = (t, [a, b, c]) => {
+  const r = 1 + 0.45 * a;
+  return [r * cos(2 * PI * t), 0.45 * b, r * sin(2 * PI * t), 0.45 * c];
+};
+function spheritorus() {
+  const balls = Array.from({ length: 8 }, (_, n) => surface((u, v) => spheritorusPoint(n / 8, onSphere(u, v)),
+    { nu: 48, nv: 24, every: 6, closeU: true }));
+  const rings = [(c, s) => [c, s, 0], (c, s) => [c, 0, s]].map((place) => surface((u, v) =>
+    spheritorusPoint(u, place(cos(2 * PI * v), sin(2 * PI * v))), { nu: 120, nv: 48, every: 6, closeU: true, closeV: true }));
+  return combine([...balls, ...rings]);
+}
+const spheritorusSolid = () => boxes((t, u, v) => spheritorusPoint(t, onSphere(u, v)), (t, u, v) => {
+  const [a, b, c] = onSphere(u, v);
+  return [a * cos(2 * PI * t), b, a * sin(2 * PI * t), c];
+}, [64, 28, 14], [true, true, false]);
+
+// Circles from the Hopf family, chosen along a wavy ring so that they form petals.
+const hopfFlower = () => surface((u, v) => {
+  const a = 2 * PI * u, b = 2 * PI * v, tilt = PI / 4 + 0.32 * sin(5 * a);
+  return [cos(tilt) * cos(b), cos(tilt) * sin(b), sin(tilt) * cos(a + b), sin(tilt) * sin(a + b)];
+}, { nu: 240, nv: 100, every: 10, closeU: true, closeV: true });
+
 const OBJECTS = [
   {
     name: "Tesseract",
@@ -579,4 +609,7 @@ const OBJECTS = [
   { name: "Hyperchaos", note: "One endless path that never repeats, chaotic in two directions at once.", smooth: true, shape: chaos },
   { name: "Tiger", note: "A doughnut in two directions at once. Its slices split in two and merge again.", smooth: true, shape: tiger, solid: tigerSolid },
   { name: "Light cone", note: "The path of a flash of light through space and time, from Einstein's relativity.", smooth: true, shape: lightCone, solid: lightConeSolid },
+  { name: "M\u00f6bius band", note: "One side and one edge. In 4D the edge can be a perfect circle.", smooth: true, shape: mobiusBand },
+  { name: "Spheritorus", note: "A doughnut made by carrying a ball around a circle. Its slices turn from a normal doughnut into two balls.", smooth: true, shape: spheritorus, solid: spheritorusSolid },
+  { name: "Hopf flower", note: "A torus with five petals, made entirely of perfect circles. Try it as bubbles.", smooth: true, shape: hopfFlower },
 ];
