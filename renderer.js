@@ -505,9 +505,10 @@ function createRenderer(canvas) {
     // Slimmer lines for busy shapes.
     const lineCount = whole.tubes.count;
     const usual = look.slice ? 0.009 : look.smooth ? 0.005 : lineCount > 500 ? 0.0045 : lineCount > 60 ? 0.0085 : 0.013;
-    // Lines can be turned off, but not when there would be nothing left to see.
-    const facesSeen = look.faces >= 0.1 && faces.count > 0;
-    const radius = usual * (look.lines || (facesSeen ? 0 : 0.2));
+    // Lines can be turned off, but not when there would be nothing left to see:
+    // thin ones stay, and only fade away as the faces become clear.
+    const facesSeen = faces.count ? Math.min(1, Math.max(0, (look.faces - 0.1) / 0.25)) : 0;
+    const radius = usual * Math.max(look.lines, 0.2 * (1 - facesSeen));
     if (radius) {
       gl.bindVertexArray(tubes.vao);
       use(tube, radius);
@@ -521,7 +522,9 @@ function createRenderer(canvas) {
     resolve(scene, gl.COLOR_ATTACHMENT0, image);
 
     let picture = image;
-    if (look.faces > 0 && faces.count) {
+    // Slices of curved solids have no lines to fall back on, so their faces stay.
+    const s = look.slice && look.smooth ? Math.max(look.faces, 0.25) : look.faces;
+    if (s > 0 && faces.count) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, sheets);
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 1]);
       gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 1]);
@@ -531,7 +534,7 @@ function createRenderer(canvas) {
       use(face);
       // Never fully solid. Shapes with many separate faces have more of them in
       // front of each other, so each is fainter, less so towards the solid end.
-      const s = look.faces, share = look.slice || look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / whole.faces.count));
+      const share = look.slice || look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / whole.faces.count));
       gl.uniform1f(face.at("uOpacity"), 1 - (1 - 0.95 * s * s) ** (share + (1 - share) * s));
       gl.bindVertexArray(faces.vao);
       gl.vertexAttrib4f(1, 0, 0, 0, 0);

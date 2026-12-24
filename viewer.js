@@ -121,6 +121,7 @@ let glide = null;             // leftover drag motion after release
 const spinning = new Set(["XW"]);   // chosen planes
 let spinOn = !reducedMotion;
 const pointers = new Map();
+let rightReleased = -Infinity; // when a right-button drag last ended
 
 // The slice view. `slicer` is made when first needed for a shape.
 let slicer = null;
@@ -148,12 +149,12 @@ function resetView() {
   glide = null;
 }
 
-function setVertices(vertices, newEdges, newFaces, { slopes, cells, solid, corners = vertices.length } = {}) {
+function setVertices(vertices, newEdges, newFaces, { slopes, cells, solid, smooth, corners = vertices.length } = {}) {
   const fit = fitting(vertices);
   points = vertices.map(fit);
   edges = newEdges;
   faces = newFaces;
-  look.smooth = !!OBJECTS[selected].smooth;
+  look.smooth = !!smooth;
   shape = {
     points: new Float32Array(points.flat()),
     edges: new Uint32Array(edges.flat()),
@@ -168,15 +169,27 @@ function setVertices(vertices, newEdges, newFaces, { slopes, cells, solid, corne
   $("counts").textContent = look.smooth ? `${points.length} points` : `${corners} vertices, ${edges.length} edges, ${faces.length} faces`;
 }
 
+let original = null;           // edges and faces of the selected object, unedited
+
+function showOriginal() {
+  const o = OBJECTS[selected];
+  const e = o.edges || shortestEdges(o.vertices);
+  original = { edges: e, faces: o.faces || findFaces(o.vertices, e) };
+  setVertices(o.vertices, original.edges, original.faces, o);
+}
+
+function stopFolding() {
+  folding = $("folding").checked = false;
+}
+
 function selectObject(i) {
   selected = i;
   const o = OBJECTS[i];
   setUnfolded(0);
-  folding = $("folding").checked = false;
+  stopFolding();
   $("unfolding").hidden = !o.unfold;
   if (o.shape && !o.vertices) Object.assign(o, o.shape());
-  const e = o.edges || shortestEdges(o.vertices);
-  setVertices(o.vertices, e, o.faces || findFaces(o.vertices, e), o);
+  showOriginal();
   $("note").textContent = o.note || "";
   showCoordinates();
   showError("");
@@ -193,6 +206,9 @@ function setUnfolded(amount) {
     resetView();
     zoom = z;
     pan = p;
+    // It unfolds from its original coordinates, so drop any edits.
+    showCoordinates();
+    showError("");
   }
   unfolded = amount;
   $("unfold").value = amount;
@@ -203,16 +219,14 @@ function setUnfolded(amount) {
   }
   if (spinBefore) setSpin(spinBefore);
   spinBefore = null;
-  if (!o.unfold) return;
-  const e = shortestEdges(o.vertices);
-  setVertices(o.vertices, e, findFaces(o.vertices, e), o);
+  if (o.unfold) showOriginal();
 }
 
 // Curved shapes have tens of thousands of lines here, slow for the browser to
 // lay out, so the text is only made while the editor is open.
 function showCoordinates() {
   $("coords").value = !$("editor").open ? "" : OBJECTS[selected].vertices
-    .map((v) => "[" + v.map((x) => +x.toFixed(4)).join(", ") + "]").join(",\n");
+    .map((v) => "[" + v.map((x) => +x.toFixed(7)).join(", ") + "]").join(",\n");
 }
 
 function showError(text) {
@@ -224,6 +238,7 @@ function showError(text) {
 
 let renderer = null;
 let width = 0, height = 0;
+let screenScale = 0;           // the devicePixelRatio the picture was made for
 
 function startRenderer() {
   try {
@@ -237,7 +252,8 @@ function startRenderer() {
 
 function resize() {
   const box = canvas.getBoundingClientRect();
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  screenScale = window.devicePixelRatio;
+  const dpr = Math.min(2, screenScale || 1);
   width = Math.max(1, box.width);
   height = Math.max(1, box.height);
   canvas.width = Math.max(1, Math.round(width * dpr));
@@ -256,8 +272,16 @@ function makeSlicer() {
   return createSlicer({ vertices: points, cells: cells || findCells(points, faces), lines: faces, dots: edges });
 }
 
+// Whether the whole object lies in our space, like the tesseract's flat cross.
+// There is nothing to cut then: its slice is the object itself.
+function liesInSlice() {
+  const [a, b, c, d] = orientation[3];
+  return points.every((p) => Math.abs(a * p[0] + b * p[1] + c * p[2] + d * p[3] - position) < 0.01);
+}
+
 function draw() {
   if (!renderer) return;
+  look.slice = $("slice").checked && !liesInSlice();
   if (look.slice) {
     slicer ||= makeSlicer();
     renderer.setSlice(slicer(orientation, position));
@@ -292,6 +316,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  if (window.devicePixelRatio !== screenScale) resize();   // moved to another screen
   if (!pointers.size) {
     if (spinOn) for (const plane of spinning) {
       rotate(orientation, "XYZW".indexOf(plane[0]), "XYZW".indexOf(plane[1]), SPIN_SPEED * dt);
@@ -304,7 +329,7 @@ function frame(now) {
       if (Math.hypot(glide.dx, glide.dy) < 3) glide = null;
     }
   }
-  if (look.slice && sweeping) {
+  if ($("slice").checked && sweeping) {
     sweepTime += dt * 0.5;
     position = Math.sin(sweepTime);
     $("position").value = position;
@@ -370,16 +395,21 @@ function release(e) {
   const p = pointers.get(e.pointerId);
   if (!p) return;
   pointers.delete(e.pointerId);
+  if (p.right) rightReleased = performance.now();
   // No glide if the pointer was held still before letting go.
   if (reducedMotion || e.timeStamp - p.t > 60) glide = null;
   if (!pointers.size) canvas.classList.remove("dragging");
 }
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
+canvas.addEventListener("lostpointercapture", release);
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+// A right-button drag can end outside the canvas.
+document.addEventListener("contextmenu", (e) => { if (performance.now() - rightReleased < 200) e.preventDefault(); });
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
-  setZoom(zoom * Math.exp(-e.deltaY * 0.001));
+  const pixels = [1, 33, 600][e.deltaMode];   // some browsers count in lines or pages
+  setZoom(zoom * Math.exp(-e.deltaY * pixels * 0.001));
 }, { passive: false });
 
 canvas.addEventListener("keydown", (e) => {
@@ -462,10 +492,10 @@ for (const key of ["glow", "faces", "lines"]) {
 $("slice").checked = false;
 $("sweep").checked = sweeping;
 function showView() {
-  look.slice = $("slice").checked;
+  const slicing = $("slice").checked;
   wantBubbles = $("bubbles").checked;
-  $("slicing").hidden = !look.slice;
-  $("legend").hidden = look.slice;
+  $("slicing").hidden = !slicing;
+  $("legend").hidden = slicing;
   $("bubbling").hidden = !wantBubbles;
 }
 $("bubbles").checked = false;
@@ -479,12 +509,13 @@ for (const [id, other] of [["slice", "bubbles"], ["bubbles", "slice"]]) {
 
 $("unfold").value = 0;
 $("unfold").addEventListener("input", () => {
-  folding = $("folding").checked = false;
+  stopFolding();
   setUnfolded(+$("unfold").value);
 });
 $("folding").checked = false;
 $("folding").addEventListener("change", () => {
   folding = $("folding").checked;
+  if (!folding && unfolded < 0.0025) setUnfolded(0);   // as good as closed
   // Carry on from where it is: undo the smoothing, then the wave.
   const x = 0.5 - Math.sin(Math.asin(1 - 2 * unfolded) / 3);
   foldTime = Math.acos((0.5 - x) / 0.7) / 0.5;
@@ -504,6 +535,8 @@ $("editor").addEventListener("toggle", () => { if ($("editor").open) selectObjec
 $("restore").addEventListener("click", () => selectObject(selected));
 
 $("coords").addEventListener("input", () => {
+  const count = OBJECTS[selected].vertices.length;
+  stopFolding();
   let list;
   try {
     list = JSON.parse("[" + $("coords").value.trim().replace(/,$/, "") + "]");
@@ -518,18 +551,19 @@ $("coords").addEventListener("input", () => {
   showError("");
   setUnfolded(0);
   // Same number of points: keep the edges and faces, so moving one point stretches the shape.
-  if (list.length === points.length) {
-    const { cells, corners } = OBJECTS[selected];
-    return setVertices(list, edges, faces, { cells, corners });
+  if (list.length === count) {
+    const { cells, corners, smooth } = OBJECTS[selected];
+    return setVertices(list, original.edges, original.faces, { cells, corners, smooth });
   }
   // Finding new edges compares every pair of points, too slow for the big curved shapes.
-  if (list.length > 600) return showError(`Keep all ${points.length} points in this shape. You can change their numbers.`);
+  if (list.length > 600) return showError(`Keep all ${count} points in this shape. You can change their numbers.`);
   const e = shortestEdges(list);
   setVertices(list, e, findFaces(list, e));
 });
 
 startRenderer();
-new ResizeObserver(resize).observe(canvas);
+// Resizing empties the canvas, so draw at once or it flashes black.
+new ResizeObserver(() => { resize(); draw(); }).observe(canvas);
 resize();
 resetView();
 selectObject(0);
