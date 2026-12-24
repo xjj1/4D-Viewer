@@ -43,6 +43,8 @@ When an object is selected, `viewer.js` centres and scales its points and sends 
 
 Curved surfaces carry `slopes`: two 4D directions along the surface at every point. The shader projects them to get smooth shading. If you edit a curved shape's coordinates in the panel, its slopes no longer apply, so it is shaded flat.
 
+The full screen button makes only `<main>` full screen: the picture, its two corner icons, the spin button and the colour legend. The panel is hidden there. The quality icon is a normal `<select>`, made invisible and laid over the picture of a dial.
+
 `main.go` embeds the page files in the exe, serves them on a random port on 127.0.0.1, and opens an Edge or Chrome app window with a temporary profile. Closing the window ends the program and deletes the profile.
 
 ## Things to know
@@ -51,7 +53,11 @@ Curved surfaces carry `slopes`: two 4D directions along the surface at every poi
 - **Close the viewer before building.** If it is running, Go keeps the old exe as `4D Viewer.exe~`. Delete that file; do not commit it.
 - **The first browser process ending does not mean the window closed.** When a new exe is first opened from Explorer, Windows sets `__COMPAT_LAYER`, and Edge restarts itself if it inherits that. `main.go` removes the variable and also waits for every process in its job object. To test the launcher, open a freshly built exe through Explorer, because later starts and starts from a terminal do not show the problem.
 - **New page files must be added to the `//go:embed` line** in `main.go`, or they will be missing from the exe.
-- **Edges and faces** are worked out automatically for small regular shapes. Shapes from generator functions supply their own, except the 600-cell, which uses the automatic ones.
+- **Edges and faces** are worked out automatically for small regular shapes. Shapes from generator functions supply their own, except the 600-cell and the snub 24-cell, which use the automatic ones.
+- **To add a curved object,** write a function that returns `surface(...)`, or `combine([...])` for several, and add a line with `shape` and `smooth: true` to `OBJECTS`. If it is the boundary of a solid, also give it a `solid` function (see `boxes`), or its slices will be curves instead of closed bodies. Place it so that the default XW spin changes its slice.
+- **For the bubble view,** no side of a curved mesh should be longer than about 0.3, seen as an angle from the centre. Longer ones do not bend, and break up near infinity.
+- **Lines at 0 disappear, but the picture must never be empty.** Thin lines stay until the faces are clear, and slices of curved solids always keep faint faces. Both rules are in `draw` in `renderer.js`.
+- **Unfolding changes the spin** to XZ, because turning in W makes the flat cross look squashed. The earlier planes come back when it is folded up.
 - **`smooth: true`** is for curved shapes: thin lines, no balls, and no fading of faces by their number.
 - **The coordinate editor is only filled while it is open.** Laying out tens of thousands of lines takes the browser over half a second.
 - **Editing coordinates in the panel** cannot change the number of points to more than 600, because finding edges compares every pair.
@@ -86,7 +92,9 @@ windres -i icon.rc -O coff -F pe-x86-64 -o icon_windows_amd64.syso
 
 - Pinch zoom on a touch screen
 - Turning in 4D with Shift + drag or the right button, and the arrow keys. The "Turn in 4D" button is tested
-- The exe on a computer other than the one it was built on
+- The exe on a computer other than the one it was built on, or with a real weak graphics card. Drawing with the processor only is tested
+- Moving the window between two screens with different scaling
+- Firefox
 
 ## Ideas
 
