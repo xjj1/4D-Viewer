@@ -35,7 +35,7 @@ There are 26 objects: the 18 pictured here, plus the 5-cell, the 16-cell, the sn
 | Scroll or pinch | Zoom |
 | Arrow keys (Shift for 4D) | Turn in steps, after clicking the picture |
 
-The panel can switch plain dragging to 4D turning or moving. It also has six colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines, and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning.
+The panel can switch plain dragging to 4D turning or moving. It also has six colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines (from none, unless the faces are invisible too), and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning.
 
 ### Slices
 
@@ -44,6 +44,20 @@ The panel can switch plain dragging to 4D turning or moving. It also has six col
 Tick **Show only a 3D slice** to see just the part of an object that touches our 3D space. A ball passing through a flat world would look like a circle that appears, grows, shrinks and vanishes. 4D objects do the same to us, but as solid bodies. The object moves through by itself, or you can set the place with a slider. Turning it in 4D changes the slice.
 
 Solid objects give closed bodies. Surfaces such as the Klein bottle have no inside, so their slices are curves, and the Hopf circles and Hyperchaos give single points.
+
+### Bubbles
+
+| ![Tesseract as bubbles](docs/screenshots/bubbles-tesseract.png) | ![120-cell as bubbles](docs/screenshots/bubbles-120-cell.png) | ![Flat torus as bubbles](docs/screenshots/bubbles-torus.png) |
+|:---:|:---:|:---:|
+| Tesseract | 120-cell | Flat torus |
+
+Tick **Show as bubbles** to blow the object up like a balloon onto a 4D sphere and see that sphere in 3D. Every straight edge becomes part of a circle. Turning in 4D makes bubbles swell out to infinity and come back inside out. The graph of complex z², Hyperchaos and the light cone go through their own centre, so they can't be shown this way.
+
+### Unfolding the tesseract
+
+![The tesseract unfolded into a cross](docs/screenshots/unfolded.png)
+
+A cardboard cube can be cut open and laid flat as six squares. In the same way, the tesseract's **Unfold** slider opens it into eight ordinary cubes, the cross in Salvador Dalí's *Crucifixion (Corpus Hypercubus)*. While it is open, it only turns in 3D unless you choose other planes.
 
 Colour shows the fourth coordinate, w. In the default palette, blue is far and red is near.
 
@@ -83,6 +97,7 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o "dist/4D Viewer.exe" .
 |---|---|
 | `objects.js` | The objects and the formulas for the curved ones |
 | `viewer.js` | 4D rotation, projection, dragging and controls |
+| `bubbles.js` | Prepares objects for the bubble view |
 | `slicer.js` | Cuts objects for the slice view |
 | `renderer.js` | WebGL drawing and shaders |
 | `index.html` | Page layout and styles |

@@ -26,8 +26,11 @@ The scripts load in this order and share global names. They are plain scripts, n
 
 1. `objects.js` defines `OBJECTS`, the list of shapes, and the functions that generate the larger ones.
 2. `slicer.js` defines `createSlicer(shape)`, which returns a function `cut(orientation, w)`, and `findCells`, which finds the 3D cells of a convex shape. Cells are cut into polygons, faces into lines, edges into dots. The slice is made on the processor again for every frame and sent with `setSlice`. Curved solids have a separate `solid` mesh of their 3D boundary in `objects.js`.
-3. `renderer.js` defines `createRenderer(canvas)`, which holds all WebGL code and shaders.
-4. `viewer.js` holds the state, 4D maths, dragging and controls, and runs the frame loop.
+3. `bubbles.js` defines `makeBubbles(shape, smooth)`, which cuts edges and faces into pieces small enough to bend. The projection itself (stereographic, from the 4D sphere) is in the shaders, behind `uBubble`. It returns null for objects that go through their centre.
+4. `renderer.js` defines `createRenderer(canvas)`, which holds all WebGL code and shaders.
+5. `viewer.js` holds the state, 4D maths, dragging and controls, and runs the frame loop.
+
+The tesseract has an `unfold` function in `objects.js`, which returns the eight hinged cubes for any opening from 0 to 1. `setUnfolded` in `viewer.js` swaps that in for the usual shape.
 
 When an object is selected, `viewer.js` centres and scales its points and sends them to the graphics card once (`setShape`). For each frame it only sends a 4×4 rotation matrix. The rest happens in the shaders in `renderer.js`:
 
@@ -59,6 +62,7 @@ There are no automated tests. Before committing, run these from the project fold
 ```
 node --check objects.js
 node --check slicer.js
+node --check bubbles.js
 node --check renderer.js
 node --check viewer.js
 gofmt -l .
@@ -84,8 +88,6 @@ windres -i icon.rc -O coff -F pe-x86-64 -o icon_windows_amd64.syso
 
 ## Ideas
 
-- Stereographic projection: the regular shapes drawn as curved bubbles that turn inside out through infinity
-- Unfolding the tesseract into its cross of eight cubes
 - More duoprisms: add a line to `OBJECTS` using `duoprism(p, q)`
 - Save edited coordinates
 - Sign the exe, so Windows does not warn about it

@@ -112,7 +112,7 @@ let points = [];
 let edges = [];
 let faces = [];
 let shape = null;              // the same as flat arrays, for the renderer
-const look = { ramp: [], glow: 0.5, faces: 0.35, lines: 1, smooth: false, slice: false };
+const look = { ramp: [], glow: 0.5, faces: 0.35, lines: 1, smooth: false, slice: false, bubbles: false };
 let orientation = identity();
 let zoom = 1;
 let pan = [0, 0];
@@ -128,6 +128,16 @@ let slicerSource = null;       // what to make it from
 let position = 0;              // where our space cuts the object, from -1 to 1
 let sweeping = !reducedMotion;
 let sweepTime = 0;
+
+// The bubble view: made when first needed for a shape, null if it has none.
+let wantBubbles = false;
+let bubbles;
+
+// The tesseract can be folded out into 3D.
+let unfolded = 0;              // from 0 to 1
+let folding = false;           // moving by itself
+let foldTime = 0;
+let spinBefore = null;         // the planes to go back to after folding up
 
 function resetView() {
   orientation = identity();
@@ -152,6 +162,7 @@ function setVertices(vertices, newEdges, newFaces, { slopes, cells, solid, corne
     corners,
   };
   slicer = null;
+  bubbles = undefined;
   slicerSource = { fit, cells, solid, corners };
   if (renderer) renderer.setShape(shape);
   $("counts").textContent = look.smooth ? `${points.length} points` : `${corners} vertices, ${edges.length} edges, ${faces.length} faces`;
@@ -160,6 +171,9 @@ function setVertices(vertices, newEdges, newFaces, { slopes, cells, solid, corne
 function selectObject(i) {
   selected = i;
   const o = OBJECTS[i];
+  setUnfolded(0);
+  folding = $("folding").checked = false;
+  $("unfolding").hidden = !o.unfold;
   if (o.shape && !o.vertices) Object.assign(o, o.shape());
   const e = o.edges || shortestEdges(o.vertices);
   setVertices(o.vertices, e, o.faces || findFaces(o.vertices, e), o);
@@ -167,6 +181,31 @@ function selectObject(i) {
   showCoordinates();
   showError("");
   [...$("objects").children].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+}
+
+function setUnfolded(amount) {
+  if (amount === unfolded) return;
+  if (!unfolded) {
+    // Face the 3D space it opens into, and turn only in 3D, or it looks squashed.
+    spinBefore = [...spinning];
+    setSpin(["XZ"]);
+    const { zoom: z, pan: p } = { zoom, pan };
+    resetView();
+    zoom = z;
+    pan = p;
+  }
+  unfolded = amount;
+  $("unfold").value = amount;
+  const o = OBJECTS[selected];
+  if (amount) {
+    const net = o.unfold(amount);
+    return setVertices(net.vertices, net.edges, net.faces, net);
+  }
+  if (spinBefore) setSpin(spinBefore);
+  spinBefore = null;
+  if (!o.unfold) return;
+  const e = shortestEdges(o.vertices);
+  setVertices(o.vertices, e, findFaces(o.vertices, e), o);
 }
 
 // Curved shapes have tens of thousands of lines here, slow for the browser to
@@ -223,6 +262,12 @@ function draw() {
     slicer ||= makeSlicer();
     renderer.setSlice(slicer(orientation, position));
   }
+  if (wantBubbles && bubbles === undefined) {
+    bubbles = makeBubbles(shape, look.smooth);
+    if (bubbles) renderer.setBubbles(bubbles);
+    $("noBubbles").hidden = !!bubbles;
+  }
+  look.bubbles = wantBubbles && !!bubbles;
   const unit = Math.min(width, height) * 0.27 * zoom;
   const view = {
     turn: [0, 1, 2, 3].flatMap((column) => orientation.map((row) => row[column])),
@@ -239,6 +284,7 @@ canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); rendere
 canvas.addEventListener("webglcontextrestored", () => {
   startRenderer();
   if (renderer) renderer.setShape(shape);
+  bubbles = undefined;
   resize();
 });
 
@@ -262,6 +308,12 @@ function frame(now) {
     sweepTime += dt * 0.5;
     position = Math.sin(sweepTime);
     $("position").value = position;
+  }
+  if (folding) {
+    foldTime += dt;
+    // Opens and closes, with a rest at both ends.
+    const x = Math.min(1, Math.max(0, 0.5 - 0.7 * Math.cos(foldTime * 0.5)));
+    setUnfolded(Math.max(0.001, x * x * (3 - 2 * x)));
   }
   orthonormalise(orientation);
   draw();
@@ -360,6 +412,12 @@ function showSpin() {
   $("spin").textContent = spinOn && spinning.size ? "Stop spinning" : "Start spinning";
 }
 
+function setSpin(planes) {
+  spinning.clear();
+  for (const plane of planes) spinning.add(plane);
+  showSpin();
+}
+
 for (const plane of ["XY", "XZ", "YZ", "XW", "YW", "ZW"]) {
   addButton("planes", plane, () => {
     // Choosing a plane also starts it, so the click always shows something.
@@ -367,6 +425,7 @@ for (const plane of ["XY", "XZ", "YZ", "XW", "YW", "ZW"]) {
       spinning.add(plane);
       spinOn = true;
     }
+    spinBefore = null;   // keep this choice when the tesseract folds up
     showSpin();
   });
 }
@@ -402,10 +461,33 @@ for (const key of ["glow", "faces", "lines"]) {
 
 $("slice").checked = false;
 $("sweep").checked = sweeping;
-$("slice").addEventListener("change", () => {
+function showView() {
   look.slice = $("slice").checked;
+  wantBubbles = $("bubbles").checked;
   $("slicing").hidden = !look.slice;
   $("legend").hidden = look.slice;
+  $("bubbling").hidden = !wantBubbles;
+}
+$("bubbles").checked = false;
+// Only one of the two at a time.
+for (const [id, other] of [["slice", "bubbles"], ["bubbles", "slice"]]) {
+  $(id).addEventListener("change", () => {
+    if ($(id).checked) $(other).checked = false;
+    showView();
+  });
+}
+
+$("unfold").value = 0;
+$("unfold").addEventListener("input", () => {
+  folding = $("folding").checked = false;
+  setUnfolded(+$("unfold").value);
+});
+$("folding").checked = false;
+$("folding").addEventListener("change", () => {
+  folding = $("folding").checked;
+  // Carry on from where it is: undo the smoothing, then the wave.
+  const x = 0.5 - Math.sin(Math.asin(1 - 2 * unfolded) / 3);
+  foldTime = Math.acos((0.5 - x) / 0.7) / 0.5;
 });
 $("sweep").addEventListener("change", () => {
   sweeping = $("sweep").checked;
@@ -434,6 +516,7 @@ $("coords").addEventListener("input", () => {
   const bad = list.findIndex((v) => !Array.isArray(v) || v.length !== 4 || !v.every(Number.isFinite));
   if (bad >= 0) return showError(`Point ${bad + 1} needs exactly four numbers.`);
   showError("");
+  setUnfolded(0);
   // Same number of points: keep the edges and faces, so moving one point stretches the shape.
   if (list.length === points.length) {
     const { cells, corners } = OBJECTS[selected];

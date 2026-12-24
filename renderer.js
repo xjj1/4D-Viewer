@@ -14,10 +14,17 @@ const COMMON = `#version 300 es
 precision highp float;
 uniform vec3 uRamp[4];
 uniform float uEyeW, uEyeZ;
-uniform bool uSlice;   // points come from the slicer: [x, y, z, colour], already turned
+uniform bool uSlice;    // points come from the slicer: [x, y, z, colour], already turned
+uniform bool uBubble;   // project from the sphere, see bubbles.js; k is then w itself
 
 // Points reach w = 1 only when facing us exactly, so the full colour range ends at 0.8.
-float depth4(float k) { return uSlice ? k : clamp((uEyeW - uEyeW / k) * 0.625 + 0.5, 0.0, 1.0); }
+float depth4(float k) {
+  if (uBubble) return k * 0.5 + 0.5;
+  return uSlice ? k : clamp((uEyeW - uEyeW / k) * 0.625 + 0.5, 0.0, 1.0);
+}
+
+// Bubbles can reach out to infinity, so they dissolve before they reach the eye.
+float nearness(vec3 p) { return uBubble ? 1.0 - smoothstep(1.5, 2.5, length(p)) : 1.0; }
 
 vec3 ramp(float t) {
   float s = t * 3.0;
@@ -30,13 +37,33 @@ vec3 ramp(float t) {
 const PROJECT = `
 uniform mat4 uTurn;
 uniform vec2 uScale, uPan;
+const float BUBBLE = 0.42;   // size of the bubble view
 vec4 to3D(vec4 p) {
   if (uSlice) return p;
   vec4 q = uTurn * p;
+  if (uBubble) {
+    q = normalize(q);
+    return vec4(q.xyz * BUBBLE / max(1.0 - q.w, 1e-5), q.w);
+  }
   float k = uEyeW / (uEyeW - q.w);
   return vec4(q.xyz * k, k);
 }
-float thickness(float k) { return uSlice ? 1.0 : k; }
+float thickness(float k) {
+  if (uBubble) return clamp(1.0 / (1.0 - k + 1e-5), 0.6, 3.0);
+  return uSlice ? 1.0 : k;
+}
+// How a 4D direction at a point appears after the projection to 3D. p is the
+// point itself, q the same point projected.
+vec3 slopeTo3D(vec4 slope, vec4 p, vec4 q) {
+  vec4 s = uTurn * slope;
+  if (uBubble) {
+    vec4 n = uTurn * p;
+    n = normalize(n);
+    s -= n * dot(n, s);   // along the sphere; only the direction matters
+    return s.xyz * (1.0 - n.w) + n.xyz * s.w;
+  }
+  return s.xyz * q.w + q.xyz * q.w / uEyeW * s.w;
+}
 vec4 toClip(vec3 p) {
   float d = uEyeZ - p.z, persp = d / uEyeZ;
   const float n = 0.5, f = 14.0;
@@ -50,6 +77,8 @@ in vec3 vPos, vNormal;
 in float vK;
 out vec4 outColor;
 void main() {
+  float near = nearness(vPos);
+  if (near <= 0.0) discard;
   float t = depth4(vK);
   vec3 base = ramp(t);
   vec3 n = normalize(vNormal);
@@ -61,7 +90,7 @@ void main() {
   float power = mix(0.5, 1.0, t);
   vec3 c = base * (0.35 + 0.75 * diffuse + 0.6 * rim) * power + vec3(shine) * 0.6;
   c *= mix(0.45, 1.0, smoothstep(-1.6, 0.8, vPos.z));
-  outColor = vec4(c, 1.0);
+  outColor = vec4(c * near, 1.0);
 }`;
 
 const TUBE_VERTEX = COMMON + PROJECT + `
@@ -75,7 +104,12 @@ void main() {
   vec4 start = to3D(aStart), end = to3D(aEnd);
   vec3 axis = end.xyz - start.xyz;
   axis = length(axis) > 1e-6 ? normalize(axis) : vec3(0.0, 0.0, 1.0);
-  vec3 side = normalize(cross(axis, abs(axis.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0)));
+  vec3 across = abs(axis.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0);
+  if (uBubble) {   // point each end along the curve, so that the pieces join up
+    vec3 along = aShape.z < 0.5 ? slopeTo3D(aEnd - aStart, aStart, start) : slopeTo3D(aEnd - aStart, aEnd, end);
+    if (length(along) > 1e-9) axis = normalize(along);
+  }
+  vec3 side = normalize(cross(axis, across));
   vec3 up = cross(axis, side);
   vec4 p = mix(start, end, aShape.z);
   vNormal = side * aShape.x + up * aShape.y;
@@ -104,16 +138,11 @@ layout(location = 1) in vec4 aSlopeU;   // directions along the surface, zero if
 layout(location = 2) in vec4 aSlopeV;
 out vec3 vPos, vNormal;
 out float vK;
-// How a 4D direction at a point appears after the projection to 3D.
-vec3 slopeTo3D(vec4 slope, vec4 p) {
-  vec4 s = uTurn * slope;
-  return s.xyz * p.w + p.xyz * p.w / uEyeW * s.w;
-}
 void main() {
   vec4 p = to3D(aPoint);
   vPos = p.xyz;
   vK = p.w;
-  vNormal = uSlice ? aSlopeU.xyz : cross(slopeTo3D(aSlopeU, p), slopeTo3D(aSlopeV, p));
+  vNormal = uSlice ? aSlopeU.xyz : cross(slopeTo3D(aSlopeU, aPoint, p), slopeTo3D(aSlopeV, aPoint, p));
   gl_Position = toClip(vPos);
 }`;
 
@@ -128,6 +157,8 @@ uniform float uOpacity;
 layout(location = 0) out vec4 outColor;    // rgb: weighted colour, a: light let through
 layout(location = 1) out vec4 outWeight;
 void main() {
+  float near = nearness(vPos);
+  if (near <= 0.0) discard;
   vec3 n = vNormal;
   if (dot(n, n) < 1e-8) n = cross(dFdx(vPos), dFdy(vPos));
   n /= max(length(n), 1e-12);
@@ -144,7 +175,7 @@ void main() {
   c += ramp(t) * 0.5 * pow(max(dot(n, normalize(key + v)), 0.0), 40.0);
   c *= mix(0.55, 1.0, smoothstep(-1.6, 0.8, vPos.z));
   // A sheet seen edge-on is thicker along the line of sight.
-  float opacity = 1.0 - pow(1.0 - uOpacity, 1.0 + 2.0 * rim);
+  float opacity = near * (1.0 - pow(1.0 - uOpacity, 1.0 + 2.0 * rim));
   float weight = opacity * exp(5.0 * clamp(vPos.z, -1.8, 1.8));
   outColor = vec4(c * weight, opacity);
   outWeight = vec4(weight, 0.0, 0.0, opacity);
@@ -289,19 +320,23 @@ function createRenderer(canvas) {
     return { vao, places, vertices: shape.length / 3, count: 0 };
   }
 
-  const whole = { tubes: instanced(tubeShape(), 2), balls: instanced(ballShape(), 1) };
+  // Everything that is sent once: tubes, balls and faces with shared points.
+  function shapeBuffers() {
+    const faces = { vao: gl.createVertexArray(), points: gl.createBuffer(), slopes: gl.createBuffer(), order: gl.createBuffer(), count: 0 };
+    gl.bindVertexArray(faces.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, faces.points);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, faces.slopes);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces.order);
+    return { tubes: instanced(tubeShape(), 2), balls: instanced(ballShape(), 1), faces };
+  }
+
+  const whole = shapeBuffers(), round = shapeBuffers();
   const cut = { tubes: instanced(tubeShape(), 2), balls: instanced(ballShape(), 1) };
   const empty = gl.createVertexArray();
-
-  const faces = whole.faces = { vao: gl.createVertexArray(), points: gl.createBuffer(), slopes: gl.createBuffer(), order: gl.createBuffer(), count: 0 };
-  gl.bindVertexArray(faces.vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, faces.points);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, faces.slopes);
-  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
-  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces.order);
 
   cut.faces = { vao: gl.createVertexArray(), points: gl.createBuffer(), slopes: gl.createBuffer(), count: 0 };
   gl.bindVertexArray(cut.faces.vao);
@@ -331,8 +366,11 @@ function createRenderer(canvas) {
   // points: 4 numbers each. edges: 2 indices each. triangles: 3 indices each.
   // slopes: 8 numbers for each point, or null to shade every triangle flat.
   // corners: how many of the points get a ball, counted from the first.
-  function setShape({ points, edges, triangles, slopes, corners }) {
-    const { tubes, balls } = whole;
+  const setShape = (shape) => send(shape, whole);
+  // The same for the bubble view, with what makeBubbles returns.
+  const setBubbles = (shape) => send(shape, round);
+
+  function send({ points, edges, triangles, slopes, corners }, { tubes, balls, faces }) {
     const ends = new Float32Array(edges.length * 4);
     edges.forEach((p, i) => ends.set(points.subarray(p * 4, p * 4 + 4), i * 4));
     gl.bindVertexArray(null);
@@ -437,10 +475,10 @@ function createRenderer(canvas) {
 
   // view: { turn: 16 numbers by column, scale: [x, y], pan: [x, y], eyeW, eyeZ }
   // look: { ramp: 12 numbers, glow, faces: 0 to 1, lines, smooth,
-  // slice: draw what setSlice was given instead of the whole shape }
+  // slice, bubbles: draw what setSlice or setBubbles was given instead }
   function draw(view, look) {
     if (!targets || gl.isContextLost()) return;
-    const { tubes, balls, faces } = look.slice ? cut : whole;
+    const { tubes, balls, faces } = look.slice ? cut : look.bubbles ? round : whole;
     const { w, h, scene, sheets, image, faceColor, faceWeight, combined, glow } = targets;
 
     const use = (prog, radius) => {
@@ -449,6 +487,7 @@ function createRenderer(canvas) {
       gl.uniform1f(prog.at("uEyeW"), view.eyeW);
       gl.uniform1f(prog.at("uEyeZ"), view.eyeZ);
       gl.uniform1i(prog.at("uSlice"), look.slice ? 1 : 0);
+      gl.uniform1i(prog.at("uBubble"), look.bubbles && !look.slice ? 1 : 0);
       gl.uniformMatrix4fv(prog.at("uTurn"), false, view.turn);
       gl.uniform2fv(prog.at("uScale"), view.scale);
       gl.uniform2fv(prog.at("uPan"), view.pan);
@@ -464,12 +503,17 @@ function createRenderer(canvas) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     // Slimmer lines for busy shapes.
-    const usual = look.slice ? 0.009 : look.smooth ? 0.005 : tubes.count > 500 ? 0.0045 : tubes.count > 60 ? 0.0085 : 0.013;
-    const radius = usual * look.lines;
-    gl.bindVertexArray(tubes.vao);
-    use(tube, radius);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, tubes.vertices, tubes.count);
-    if (look.slice || !look.smooth) {
+    const lineCount = whole.tubes.count;
+    const usual = look.slice ? 0.009 : look.smooth ? 0.005 : lineCount > 500 ? 0.0045 : lineCount > 60 ? 0.0085 : 0.013;
+    // Lines can be turned off, but not when there would be nothing left to see.
+    const facesSeen = look.faces >= 0.1 && faces.count > 0;
+    const radius = usual * (look.lines || (facesSeen ? 0 : 0.2));
+    if (radius) {
+      gl.bindVertexArray(tubes.vao);
+      use(tube, radius);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, tubes.vertices, tubes.count);
+    }
+    if (radius && (look.slice || !look.smooth)) {
       gl.bindVertexArray(balls.vao);
       use(ball, radius * 2.5);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, balls.vertices, balls.count);
@@ -487,7 +531,7 @@ function createRenderer(canvas) {
       use(face);
       // Never fully solid. Shapes with many separate faces have more of them in
       // front of each other, so each is fainter, less so towards the solid end.
-      const s = look.faces, share = look.slice || look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / faces.count));
+      const s = look.faces, share = look.slice || look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / whole.faces.count));
       gl.uniform1f(face.at("uOpacity"), 1 - (1 - 0.95 * s * s) ** (share + (1 - share) * s));
       gl.bindVertexArray(faces.vao);
       gl.vertexAttrib4f(1, 0, 0, 0, 0);
@@ -534,5 +578,5 @@ function createRenderer(canvas) {
     }
   }
 
-  return { setShape, setSlice, resize, draw };
+  return { setShape, setBubbles, setSlice, resize, draw };
 }
