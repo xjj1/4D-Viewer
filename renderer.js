@@ -14,9 +14,10 @@ const COMMON = `#version 300 es
 precision highp float;
 uniform vec3 uRamp[4];
 uniform float uEyeW, uEyeZ;
+uniform bool uSlice;   // points come from the slicer: [x, y, z, colour], already turned
 
 // Points reach w = 1 only when facing us exactly, so the full colour range ends at 0.8.
-float depth4(float k) { return clamp((uEyeW - uEyeW / k) * 0.625 + 0.5, 0.0, 1.0); }
+float depth4(float k) { return uSlice ? k : clamp((uEyeW - uEyeW / k) * 0.625 + 0.5, 0.0, 1.0); }
 
 vec3 ramp(float t) {
   float s = t * 3.0;
@@ -30,10 +31,12 @@ const PROJECT = `
 uniform mat4 uTurn;
 uniform vec2 uScale, uPan;
 vec4 to3D(vec4 p) {
+  if (uSlice) return p;
   vec4 q = uTurn * p;
   float k = uEyeW / (uEyeW - q.w);
   return vec4(q.xyz * k, k);
 }
+float thickness(float k) { return uSlice ? 1.0 : k; }
 vec4 toClip(vec3 p) {
   float d = uEyeZ - p.z, persp = d / uEyeZ;
   const float n = 0.5, f = 14.0;
@@ -77,7 +80,7 @@ void main() {
   vec4 p = mix(start, end, aShape.z);
   vNormal = side * aShape.x + up * aShape.y;
   vK = p.w;
-  vPos = p.xyz + vNormal * uRadius * p.w;
+  vPos = p.xyz + vNormal * uRadius * thickness(p.w);
   gl_Position = toClip(vPos);
 }`;
 
@@ -91,7 +94,7 @@ void main() {
   vec4 centre = to3D(aCentre);
   vNormal = aShape;
   vK = centre.w;
-  vPos = centre.xyz + aShape * uRadius * vK;
+  vPos = centre.xyz + aShape * uRadius * thickness(vK);
   gl_Position = toClip(vPos);
 }`;
 
@@ -110,7 +113,7 @@ void main() {
   vec4 p = to3D(aPoint);
   vPos = p.xyz;
   vK = p.w;
-  vNormal = cross(slopeTo3D(aSlopeU, p), slopeTo3D(aSlopeV, p));
+  vNormal = uSlice ? aSlopeU.xyz : cross(slopeTo3D(aSlopeU, p), slopeTo3D(aSlopeV, p));
   gl_Position = toClip(vPos);
 }`;
 
@@ -286,11 +289,11 @@ function createRenderer(canvas) {
     return { vao, places, vertices: shape.length / 3, count: 0 };
   }
 
-  const tubes = instanced(tubeShape(), 2);
-  const balls = instanced(ballShape(), 1);
+  const whole = { tubes: instanced(tubeShape(), 2), balls: instanced(ballShape(), 1) };
+  const cut = { tubes: instanced(tubeShape(), 2), balls: instanced(ballShape(), 1) };
   const empty = gl.createVertexArray();
 
-  const faces = { vao: gl.createVertexArray(), points: gl.createBuffer(), slopes: gl.createBuffer(), order: gl.createBuffer(), count: 0 };
+  const faces = whole.faces = { vao: gl.createVertexArray(), points: gl.createBuffer(), slopes: gl.createBuffer(), order: gl.createBuffer(), count: 0 };
   gl.bindVertexArray(faces.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, faces.points);
   gl.enableVertexAttribArray(0);
@@ -299,11 +302,37 @@ function createRenderer(canvas) {
   gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
   gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces.order);
+
+  cut.faces = { vao: gl.createVertexArray(), points: gl.createBuffer(), slopes: gl.createBuffer(), count: 0 };
+  gl.bindVertexArray(cut.faces.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, cut.faces.points);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, cut.faces.slopes);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
+
+  // What createSlicer's function returns. Sent again for every frame.
+  function setSlice({ ends, dots, surface, normals }) {
+    gl.bindVertexArray(cut.faces.vao);
+    if (normals) gl.enableVertexAttribArray(1);
+    else gl.disableVertexAttribArray(1);
+    gl.bindVertexArray(null);
+    for (const [buffer, data] of [[cut.tubes.places, ends], [cut.balls.places, dots], [cut.faces.points, surface], [cut.faces.slopes, normals]]) {
+      if (!data) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    }
+    cut.tubes.count = ends.length / 8;
+    cut.balls.count = dots.length / 4;
+    cut.faces.count = surface.length / 4;
+  }
 
   // points: 4 numbers each. edges: 2 indices each. triangles: 3 indices each.
   // slopes: 8 numbers for each point, or null to shade every triangle flat.
-  function setShape({ points, edges, triangles, slopes }) {
+  // corners: how many of the points get a ball, counted from the first.
+  function setShape({ points, edges, triangles, slopes, corners }) {
+    const { tubes, balls } = whole;
     const ends = new Float32Array(edges.length * 4);
     edges.forEach((p, i) => ends.set(points.subarray(p * 4, p * 4 + 4), i * 4));
     gl.bindVertexArray(null);
@@ -319,7 +348,7 @@ function createRenderer(canvas) {
     }
     gl.bindVertexArray(null);
     tubes.count = edges.length / 2;
-    balls.count = points.length / 4;
+    balls.count = corners;
     faces.count = triangles.length;
   }
 
@@ -407,9 +436,11 @@ function createRenderer(canvas) {
   }
 
   // view: { turn: 16 numbers by column, scale: [x, y], pan: [x, y], eyeW, eyeZ }
-  // look: { ramp: 12 numbers, glow, faces: 0 to 1, lines, smooth }
+  // look: { ramp: 12 numbers, glow, faces: 0 to 1, lines, smooth,
+  // slice: draw what setSlice was given instead of the whole shape }
   function draw(view, look) {
     if (!targets || gl.isContextLost()) return;
+    const { tubes, balls, faces } = look.slice ? cut : whole;
     const { w, h, scene, sheets, image, faceColor, faceWeight, combined, glow } = targets;
 
     const use = (prog, radius) => {
@@ -417,6 +448,7 @@ function createRenderer(canvas) {
       gl.uniform3fv(prog.at("uRamp"), look.ramp);
       gl.uniform1f(prog.at("uEyeW"), view.eyeW);
       gl.uniform1f(prog.at("uEyeZ"), view.eyeZ);
+      gl.uniform1i(prog.at("uSlice"), look.slice ? 1 : 0);
       gl.uniformMatrix4fv(prog.at("uTurn"), false, view.turn);
       gl.uniform2fv(prog.at("uScale"), view.scale);
       gl.uniform2fv(prog.at("uPan"), view.pan);
@@ -432,12 +464,12 @@ function createRenderer(canvas) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     // Slimmer lines for busy shapes.
-    const usual = look.smooth ? 0.005 : tubes.count > 500 ? 0.0045 : tubes.count > 60 ? 0.0085 : 0.013;
+    const usual = look.slice ? 0.009 : look.smooth ? 0.005 : tubes.count > 500 ? 0.0045 : tubes.count > 60 ? 0.0085 : 0.013;
     const radius = usual * look.lines;
     gl.bindVertexArray(tubes.vao);
     use(tube, radius);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, tubes.vertices, tubes.count);
-    if (!look.smooth) {
+    if (look.slice || !look.smooth) {
       gl.bindVertexArray(balls.vao);
       use(ball, radius * 2.5);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, balls.vertices, balls.count);
@@ -455,12 +487,13 @@ function createRenderer(canvas) {
       use(face);
       // Never fully solid. Shapes with many separate faces have more of them in
       // front of each other, so each is fainter, less so towards the solid end.
-      const s = look.faces, share = look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / faces.count));
+      const s = look.faces, share = look.slice || look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / faces.count));
       gl.uniform1f(face.at("uOpacity"), 1 - (1 - 0.95 * s * s) ** (share + (1 - share) * s));
       gl.bindVertexArray(faces.vao);
       gl.vertexAttrib4f(1, 0, 0, 0, 0);
       gl.vertexAttrib4f(2, 0, 0, 0, 0);
-      gl.drawElements(gl.TRIANGLES, faces.count, gl.UNSIGNED_INT, 0);
+      if (faces.order) gl.drawElements(gl.TRIANGLES, faces.count, gl.UNSIGNED_INT, 0);
+      else gl.drawArrays(gl.TRIANGLES, 0, faces.count);
       gl.disable(gl.BLEND);
       resolve(sheets, gl.COLOR_ATTACHMENT0, faceColor);
       resolve(sheets, gl.COLOR_ATTACHMENT1, faceWeight);
@@ -501,5 +534,5 @@ function createRenderer(canvas) {
     }
   }
 
-  return { setShape, resize, draw };
+  return { setShape, setSlice, resize, draw };
 }

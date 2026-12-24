@@ -9,6 +9,9 @@ const PALETTES = {
   Spectrum: ["#2f5bff", "#12c4b0", "#ffc53d", "#ff5a3c"],
   Ember: ["#3b2a9e", "#b0308a", "#ff6a3d", "#ffd98a"],
   Ice: ["#1d3fa8", "#2f8fe0", "#7fe0e8", "#f4fbff"],
+  Aurora: ["#2436b8", "#10b38a", "#a4e356", "#f26fd8"],
+  Neon: ["#00d9ff", "#6d4bff", "#ff2fae", "#ffee4a"],
+  Gold: ["#33415c", "#8a7f86", "#d9a441", "#ffe7a8"],
 };
 const EYE_W = 2.2;            // viewer distance along w (4D -> 3D)
 const EYE_Z = 4;              // viewer distance along z (3D -> 2D)
@@ -94,11 +97,12 @@ function isFlat([a, b, c, d]) {
   return dot(rest, rest) < 1e-6 * dot(u, u);
 }
 
-// Centre on the origin and scale so the furthest vertex is at distance 1.
-function normalise(vertices) {
+// Gives a function that moves a point so that these vertices are centred on the
+// origin and the furthest one is at distance 1.
+function fitting(vertices) {
   const mid = [0, 1, 2, 3].map((k) => vertices.reduce((t, v) => t + v[k], 0) / vertices.length);
   const r = Math.max(...vertices.map((v) => distance(v, mid))) || 1;
-  return vertices.map((v) => v.map((x, k) => (x - mid[k]) / r));
+  return (v) => v.map((x, k) => (x - mid[k]) / r);
 }
 
 // ---------- State ----------
@@ -108,7 +112,7 @@ let points = [];
 let edges = [];
 let faces = [];
 let shape = null;              // the same as flat arrays, for the renderer
-const look = { ramp: [], glow: 0.5, faces: 0.35, lines: 1, smooth: false };
+const look = { ramp: [], glow: 0.5, faces: 0.35, lines: 1, smooth: false, slice: false };
 let orientation = identity();
 let zoom = 1;
 let pan = [0, 0];
@@ -117,6 +121,13 @@ let glide = null;             // leftover drag motion after release
 const spinning = new Set(["XW"]);   // chosen planes
 let spinOn = !reducedMotion;
 const pointers = new Map();
+
+// The slice view. `slicer` is made when first needed for a shape.
+let slicer = null;
+let slicerSource = null;       // what to make it from
+let position = 0;              // where our space cuts the object, from -1 to 1
+let sweeping = !reducedMotion;
+let sweepTime = 0;
 
 function resetView() {
   orientation = identity();
@@ -127,8 +138,9 @@ function resetView() {
   glide = null;
 }
 
-function setVertices(vertices, newEdges, newFaces, slopes) {
-  points = normalise(vertices);
+function setVertices(vertices, newEdges, newFaces, { slopes, cells, solid, corners = vertices.length } = {}) {
+  const fit = fitting(vertices);
+  points = vertices.map(fit);
   edges = newEdges;
   faces = newFaces;
   look.smooth = !!OBJECTS[selected].smooth;
@@ -137,9 +149,12 @@ function setVertices(vertices, newEdges, newFaces, slopes) {
     edges: new Uint32Array(edges.flat()),
     triangles: new Uint32Array(faces.flatMap((f) => f.slice(2).flatMap((v, i) => [f[0], f[i + 1], v]))),
     slopes: slopes ? new Float32Array(slopes.flat()) : null,
+    corners,
   };
+  slicer = null;
+  slicerSource = { fit, cells, solid, corners };
   if (renderer) renderer.setShape(shape);
-  $("counts").textContent = look.smooth ? `${points.length} points` : `${points.length} vertices, ${edges.length} edges, ${faces.length} faces`;
+  $("counts").textContent = look.smooth ? `${points.length} points` : `${corners} vertices, ${edges.length} edges, ${faces.length} faces`;
 }
 
 function selectObject(i) {
@@ -147,7 +162,7 @@ function selectObject(i) {
   const o = OBJECTS[i];
   if (o.shape && !o.vertices) Object.assign(o, o.shape());
   const e = o.edges || shortestEdges(o.vertices);
-  setVertices(o.vertices, e, o.faces || findFaces(o.vertices, e), o.slopes);
+  setVertices(o.vertices, e, o.faces || findFaces(o.vertices, e), o);
   $("note").textContent = o.note || "";
   showCoordinates();
   showError("");
@@ -191,8 +206,23 @@ function resize() {
   if (renderer) renderer.resize(canvas.width, canvas.height);
 }
 
+function makeSlicer() {
+  const { fit, cells, solid } = slicerSource;
+  if (solid) {
+    const s = solid();
+    return createSlicer({ ...s, vertices: (s.vertices || []).map(fit) });
+  }
+  if (!faces.length) return createSlicer({ vertices: points, dots: edges });
+  if (look.smooth) return createSlicer({ vertices: points, lines: faces });
+  return createSlicer({ vertices: points, cells: cells || findCells(points, faces), lines: faces, dots: edges });
+}
+
 function draw() {
   if (!renderer) return;
+  if (look.slice) {
+    slicer ||= makeSlicer();
+    renderer.setSlice(slicer(orientation, position));
+  }
   const unit = Math.min(width, height) * 0.27 * zoom;
   const view = {
     turn: [0, 1, 2, 3].flatMap((column) => orientation.map((row) => row[column])),
@@ -227,6 +257,11 @@ function frame(now) {
       glide.dy *= fade;
       if (Math.hypot(glide.dx, glide.dy) < 3) glide = null;
     }
+  }
+  if (look.slice && sweeping) {
+    sweepTime += dt * 0.5;
+    position = Math.sin(sweepTime);
+    $("position").value = position;
   }
   orthonormalise(orientation);
   draw();
@@ -365,6 +400,22 @@ for (const key of ["glow", "faces", "lines"]) {
   $(key).addEventListener("input", () => { look[key] = +$(key).value; });
 }
 
+$("slice").checked = false;
+$("sweep").checked = sweeping;
+$("slice").addEventListener("change", () => {
+  look.slice = $("slice").checked;
+  $("slicing").hidden = !look.slice;
+  $("legend").hidden = look.slice;
+});
+$("sweep").addEventListener("change", () => {
+  sweeping = $("sweep").checked;
+  sweepTime = Math.asin(position);   // carry on from where it is
+});
+$("position").addEventListener("input", () => {
+  position = +$("position").value;
+  sweeping = $("sweep").checked = false;
+});
+
 $("reset").addEventListener("click", resetView);
 // Opening shows the original coordinates, so make the picture match them.
 $("editor").addEventListener("toggle", () => { if ($("editor").open) selectObject(selected); });
@@ -384,7 +435,10 @@ $("coords").addEventListener("input", () => {
   if (bad >= 0) return showError(`Point ${bad + 1} needs exactly four numbers.`);
   showError("");
   // Same number of points: keep the edges and faces, so moving one point stretches the shape.
-  if (list.length === points.length) return setVertices(list, edges, faces);
+  if (list.length === points.length) {
+    const { cells, corners } = OBJECTS[selected];
+    return setVertices(list, edges, faces, { cells, corners });
+  }
   // Finding new edges compares every pair of points, too slow for the big curved shapes.
   if (list.length > 600) return showError(`Keep all ${points.length} points in this shape. You can change their numbers.`);
   const e = shortestEdges(list);

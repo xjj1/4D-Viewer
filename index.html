@@ -43,6 +43,11 @@
   #error { color: #ff8f78; }
   #error:empty { display: none; }
   .slider { display: grid; grid-template-columns: 52px 1fr; align-items: center; margin-top: 10px; font-size: 14px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+  .slider + .check { margin-top: 10px; }
+  .check input { width: 17px; height: 17px; margin: 0; accent-color: var(--ink); }
+  [hidden] { display: none !important; }
+  #objects button { padding: 5px 4px; }
   input[type="range"] { width: 100%; margin: 0; accent-color: var(--ink); }
   #unsupported { position: absolute; inset: 40% 24px auto; text-align: center; pointer-events: none; }
   #restore { width: 100%; margin-top: 8px; }
@@ -60,7 +65,7 @@
 <main>
   <canvas id="view" tabindex="0" aria-label="4D object. Arrow keys turn it in 3D, Shift with arrow keys turns it in 4D."></canvas>
   <p id="unsupported" hidden>This view needs WebGL 2. Turn on hardware acceleration or try another browser.</p>
-  <div class="legend"><i id="ramp"></i><div><span>far in w</span><span>near in w</span></div></div>
+  <div class="legend" id="legend"><i id="ramp"></i><div><span>far in w</span><span>near in w</span></div></div>
   <button type="button" id="spin"></button>
 </main>
 <aside>
@@ -68,6 +73,14 @@
   <div class="grid" id="objects"></div>
   <p id="note"></p>
   <p id="counts"></p>
+
+  <h2>Slice</h2>
+  <label class="check"><input type="checkbox" id="slice"> Show only a 3D slice</label>
+  <div id="slicing" hidden>
+    <label class="slider">Place <input type="range" id="position" min="-1" max="1" step="0.002"></label>
+    <label class="check"><input type="checkbox" id="sweep"> Move through by itself</label>
+    <p>You see only the part of the object that touches our 3D space, as it passes through.</p>
+  </div>
 
   <h2>Dragging</h2>
   <div class="grid thirds" id="modes"></div>
@@ -92,6 +105,7 @@
   </details>
 </aside>
 <script src="objects.js"></script>
+<script src="slicer.js"></script>
 <script src="renderer.js"></script>
 <script src="viewer.js"></script>
 </body>

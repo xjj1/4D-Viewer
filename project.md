@@ -25,8 +25,9 @@ Working notes for continuing development on another computer. For what the viewe
 The scripts load in this order and share global names. They are plain scripts, not modules, so that `index.html` works when opened directly from disk.
 
 1. `objects.js` defines `OBJECTS`, the list of shapes, and the functions that generate the larger ones.
-2. `renderer.js` defines `createRenderer(canvas)`, which holds all WebGL code and shaders.
-3. `viewer.js` holds the state, 4D maths, dragging and controls, and runs the frame loop.
+2. `slicer.js` defines `createSlicer(shape)`, which returns a function `cut(orientation, w)`, and `findCells`, which finds the 3D cells of a convex shape. Cells are cut into polygons, faces into lines, edges into dots. The slice is made on the processor again for every frame and sent with `setSlice`. Curved solids have a separate `solid` mesh of their 3D boundary in `objects.js`.
+3. `renderer.js` defines `createRenderer(canvas)`, which holds all WebGL code and shaders.
+4. `viewer.js` holds the state, 4D maths, dragging and controls, and runs the frame loop.
 
 When an object is selected, `viewer.js` centres and scales its points and sends them to the graphics card once (`setShape`). For each frame it only sends a 4×4 rotation matrix. The rest happens in the shaders in `renderer.js`:
 
@@ -57,6 +58,7 @@ There are no automated tests. Before committing, run these from the project fold
 
 ```
 node --check objects.js
+node --check slicer.js
 node --check renderer.js
 node --check viewer.js
 gofmt -l .
@@ -82,7 +84,6 @@ windres -i icon.rc -O coff -F pe-x86-64 -o icon_windows_amd64.syso
 
 ## Ideas
 
-- Slicing: show only the 3D cross-section of an object at a movable w, the way a flat creature would see a 3D object pass by
 - Stereographic projection: the regular shapes drawn as curved bubbles that turn inside out through infinity
 - Unfolding the tesseract into its cross of eight cubes
 - More duoprisms: add a line to `OBJECTS` using `duoprism(p, q)`

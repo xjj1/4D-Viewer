@@ -16,8 +16,10 @@ Drag to rotate four-dimensional objects, in 3D and through the fourth dimension.
 | Spherinder | Duocylinder | 5–5 duoprism |
 | ![Knotted sphere](docs/screenshots/knotted-sphere.png) | ![Fractal 5-cell](docs/screenshots/fractal-5-cell.png) | ![Hyperchaotic attractor](docs/screenshots/hyperchaos.png) |
 | Knotted sphere | Fractal 5-cell | Hyperchaos |
+| ![Star 120-cell](docs/screenshots/star-120-cell.png) | ![Tiger](docs/screenshots/tiger.png) | ![Slice of the tiger](docs/screenshots/tiger-slice.png) |
+| Star 120-cell | Tiger | The same tiger, sliced |
 
-There are 22 objects: the 16 pictured here, plus the 5-cell, the 16-cell, the 3–3 and 3–8 duoprisms, and the graphs of complex z² and the complex exponential. They include all six regular 4D shapes.
+There are 26 objects: the 18 pictured here, plus the 5-cell, the 16-cell, the snub 24-cell, the 3–3 and 3–8 duoprisms, the light cone, and the graphs of complex z² and the complex exponential. They include all six regular 4D shapes.
 
 ## Run it
 
@@ -33,7 +35,15 @@ There are 22 objects: the 16 pictured here, plus the 5-cell, the 16-cell, the 3�
 | Scroll or pinch | Zoom |
 | Arrow keys (Shift for 4D) | Turn in steps, after clicking the picture |
 
-The panel can switch plain dragging to 4D turning or moving. It also has three colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines, and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning.
+The panel can switch plain dragging to 4D turning or moving. It also has six colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines, and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning.
+
+### Slices
+
+![A slice of the 24-cell](docs/screenshots/slice.png)
+
+Tick **Show only a 3D slice** to see just the part of an object that touches our 3D space. A ball passing through a flat world would look like a circle that appears, grows, shrinks and vanishes. 4D objects do the same to us, but as solid bodies. The object moves through by itself, or you can set the place with a slider. Turning it in 4D changes the slice.
+
+Solid objects give closed bodies. Surfaces such as the Klein bottle have no inside, so their slices are curves, and the Hopf circles and Hyperchaos give single points.
 
 Colour shows the fourth coordinate, w. In the default palette, blue is far and red is near.
 
@@ -73,6 +83,7 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o "dist/4D Viewer.exe" .
 |---|---|
 | `objects.js` | The objects and the formulas for the curved ones |
 | `viewer.js` | 4D rotation, projection, dragging and controls |
+| `slicer.js` | Cuts objects for the slice view |
 | `renderer.js` | WebGL drawing and shaders |
 | `index.html` | Page layout and styles |
 | `main.go` | Windows launcher |

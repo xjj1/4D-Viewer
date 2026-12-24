@@ -13,6 +13,11 @@
 // formula. `smooth: true` draws them with thin lines and no dots on the points.
 // `shape` is a function returning { vertices, edges, faces }, called the first
 // time the object is selected, so that big shapes do not slow down the start.
+//
+// For the slice view, `cells` lists the 3D pieces of a solid shape, each as a list
+// of its faces. Convex shapes do not need it. A curved solid has a `solid`
+// function instead, returning a separate mesh of its 3D boundary: { vertices,
+// normals, cells, lines }, or { ball: true }. Anything else is cut as a surface.
 
 const S = 1 / Math.sqrt(5);
 
@@ -97,6 +102,98 @@ function hypersphere() {
   }, 240));
   return combine([...slices, ...circles]);
 }
+
+// ---------- Curved solids, for the slice view ----------
+
+// Fills a curved 3D boundary point(u, v, t) with small boxes. `closed` tells
+// which of the three directions join up with their start.
+function boxes(point, normal, sizes, closed) {
+  const [nu, nv, nt] = sizes, count = sizes.map((n, k) => (closed[k] ? n : n + 1));
+  const vertices = [], normals = [], cells = [];
+  for (let i = 0; i < count[0]; i++) for (let j = 0; j < count[1]; j++) for (let k = 0; k < count[2]; k++) {
+    vertices.push(point(i / nu, j / nv, k / nt));
+    normals.push(normal(i / nu, j / nv, k / nt));
+  }
+  const at = (i, j, k) => ((i % count[0]) * count[1] + (j % count[1])) * count[2] + (k % count[2]);
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) for (let k = 0; k < nt; k++) {
+    const c = [0, 1, 2, 3, 4, 5, 6, 7].map((b) => at(i + (b & 1), j + (b >> 1 & 1), k + (b >> 2)));
+    cells.push([[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]].map((f) => f.map((n) => c[n])));
+  }
+  return { vertices, normals, cells, lines: [] };
+}
+
+function combineSolids(parts) {
+  const all = { vertices: [], normals: [], cells: [], lines: [] };
+  for (const p of parts) {
+    const start = all.vertices.length, move = (loop) => loop.map((i) => i + start);
+    for (const v of p.vertices) all.vertices.push(v);
+    for (const v of p.normals) all.normals.push(v);
+    for (const c of p.cells) all.cells.push(c.map(move));
+    for (const l of p.lines) all.lines.push(move(l));
+  }
+  return all;
+}
+
+const onSphere = (u, v) => [sin(PI * v) * cos(2 * PI * u), cos(PI * v), sin(PI * v) * sin(2 * PI * u)];
+
+function spherinderSolid() {
+  const half = 0.8, ball = (w) => surface((u, v) => [...onSphere(u, v), w], { nu: 48, nv: 24, every: 24, closeU: true });
+  const wall = boxes((u, v, t) => [...onSphere(u, v), half * (2 * t - 1)], (u, v) => [...onSphere(u, v), 0], [48, 24, 1], [true, false, false]);
+  const lids = [-half, half].map(ball).map(({ vertices, faces }) =>
+    ({ vertices, normals: vertices.map(() => [0, 0, 0, 0]), cells: [faces], lines: faces }));
+  return combineSolids([wall, ...lids]);
+}
+
+function duocylinderSolid() {
+  const n = 72, range = Array.from({ length: n }, (_, i) => i);
+  const circle = (i) => [cos(2 * PI * i / n), sin(2 * PI * i / n)];
+  const at = (i, j) => (i % n) * n + (j % n);
+  const half = (place, lines) => {
+    const vertices = [], normals = [];
+    for (const i of range) for (const j of range) {
+      vertices.push(place(circle(i), circle(j)));
+      normals.push(place(circle(i), [0, 0]));
+    }
+    const side = (i, j) => [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+    const disc = (i) => range.map((j) => at(i, j));
+    return {
+      vertices, normals,
+      cells: range.map((i) => [disc(i), disc(i + 1), ...range.map((j) => side(i, j))]),
+      lines: lines ? range.flatMap((i) => range.map((j) => side(i, j))) : [],
+    };
+  };
+  return combineSolids([half((p, q) => [...p, ...q], true), half((p, q) => [...q, ...p], false)]);
+}
+
+// Two doughnut directions at once: a ring-shaped tube around a flat torus.
+const tigerPoint = (u, v, t) => {
+  const a = 2 * PI * u, b = 2 * PI * v, c = 2 * PI * t;
+  const p = 1 + 0.45 * cos(c), q = 1 + 0.45 * sin(c);
+  return [p * cos(a), p * sin(a), q * cos(b), q * sin(b)];
+};
+const tiger = () => combine([1, 3, 5, 7].map((n) => surface((u, v) => tigerPoint(u, v, n / 8),
+  { nu: 80, nv: 80, every: 10, closeU: true, closeV: true })));
+const tigerSolid = () => boxes(tigerPoint, (u, v, t) => {
+  const a = 2 * PI * u, b = 2 * PI * v, c = 2 * PI * t;
+  return [cos(c) * cos(a), cos(c) * sin(a), sin(c) * cos(b), sin(c) * sin(b)];
+}, [40, 40, 16], [true, true, true]);
+
+// All points as far from the centre in space as in time: the path of a flash of
+// light, coming together in the past and spreading out in the future.
+function lightCone() {
+  const spheres = [-1, -2 / 3, -1 / 3, 1 / 3, 2 / 3, 1].map((w) => surface((u, v) =>
+    [...onSphere(u, v).map((x) => x * Math.abs(w)), w], { nu: 64, nv: 32, every: 8, closeU: true }));
+  const walls = [[0, 1], [1, 2], [2, 0]].map(([i, j]) => surface((u, v) => {
+    const w = 2 * v - 1, p = [0, 0, 0, w];
+    p[i] = w * cos(2 * PI * u);
+    p[j] = w * sin(2 * PI * u);
+    return p;
+  }, { nu: 64, nv: 8, every: 8, closeU: true }));
+  return combine([...spheres, ...walls]);
+}
+const lightConeSolid = () => combineSolids([-1, 1].map((side) => boxes(
+  (u, v, t) => [...onSphere(u, v).map((x) => x * t), side * t],
+  (u, v) => [...onSphere(u, v), -side], [64, 32, 1], [true, false, false])));
 
 // Every combination of a point on a p-sided polygon and a point on a q-sided
 // one, sized so that all edges are equally long.
@@ -214,6 +311,38 @@ function cell600() {
   return { vertices };
 }
 
+// The 600-cell with 24 of its points cut off, those of a 24-cell inside it. The
+// function above lists exactly those 24 first.
+const snub24 = () => ({ vertices: cell600().vertices.slice(24) });
+
+// A star made of 720 five-pointed stars, with the points of the 600-cell. Each
+// flat star lies around one edge of the 600-cell.
+function stellated120() {
+  const vertices = cell600().vertices, corners = vertices.length;
+  const apart = (i, j) => Math.hypot(...vertices[i].map((x, k) => x - vertices[j][k]));
+  const close = Array.from({ length: corners }, (_, i) =>
+    new Set(Array.from({ length: corners }, (_, j) => j).filter((j) => j !== i && apart(i, j) < 0.62)));
+  const edges = new Map(), faces = [];
+  for (let a = 0; a < corners; a++) for (const b of close[a]) {
+    if (b < a) continue;
+    const ring = [[...close[a]].find((n) => close[b].has(n))];
+    while (ring.length < 5) ring.push([...close[a]].find((n) => close[b].has(n) && close[ring[ring.length - 1]].has(n) && !ring.includes(n)));
+    // The inner corners of the star are extra points, only used by the faces.
+    const middle = [0, 1, 2, 3].map((k) => ring.reduce((t, n) => t + vertices[n][k], 0) / 5);
+    const inner = ring.map((_, i) => {
+      const opposite = vertices[ring[(i + 3) % 5]], shrink = (3 - Math.sqrt(5)) / 2;
+      return vertices.push(middle.map((m, k) => m - (opposite[k] - m) * shrink)) - 1;
+    });
+    const centre = vertices.push(middle) - 1;
+    ring.forEach((n, i) => {
+      const m = ring[(i + 2) % 5];
+      edges.set([Math.min(n, m), Math.max(n, m)].join(), [n, m]);
+      faces.push([centre, inner[(i + 4) % 5], n, inner[i]]);
+    });
+  }
+  return { vertices, edges: [...edges.values()], faces, cells: [], corners };
+}
+
 // The 120-cell has one point in the middle of each of the 600-cell's 600
 // tetrahedra, one edge through each triangle, and one pentagon around each edge.
 function cell120() {
@@ -284,7 +413,7 @@ function fractal(depth) {
     size /= 2;
     centres = centres.flatMap((c) => corners.map((p) => p.map((x, k) => c[k] + x * size)));
   }
-  const vertices = [], edges = [], faces = [], known = new Map();
+  const vertices = [], edges = [], faces = [], cells = [], known = new Map();
   for (const c of centres) {
     // Neighbouring copies touch, so they share points.
     const at = corners.map((p) => {
@@ -296,8 +425,13 @@ function fractal(depth) {
       edges.push([at[i], at[j]]);
       for (let k = j + 1; k < 5; k++) faces.push([at[i], at[j], at[k]]);
     }
+    // Leaving out one corner at a time gives the five tetrahedra.
+    for (let i = 0; i < 5; i++) {
+      const [p, q, r, s] = at.filter((_, n) => n !== i);
+      cells.push([[p, q, r], [p, q, s], [p, r, s], [q, r, s]]);
+    }
   }
-  return { vertices, edges, faces };
+  return { vertices, edges, faces, cells };
 }
 
 // The path of a point pushed around by a 4D version of the Lorenz equations.
@@ -374,12 +508,14 @@ const OBJECTS = [
   },
   { name: "600-cell", note: "The 4D icosahedron, made of 600 tetrahedra.", shape: cell600 },
   { name: "120-cell", note: "The 4D dodecahedron, made of 120 dodecahedra.", shape: cell120 },
+  { name: "Snub 24-cell", note: "Made of 24 icosahedra and 120 tetrahedra.", shape: snub24 },
+  { name: "Star 120-cell", note: "720 flat five-pointed stars passing through each other.", shape: stellated120 },
   { name: "3\u20133 duoprism", note: "A triangle multiplied by a triangle.", shape: () => duoprism(3, 3) },
   { name: "3\u20138 duoprism", note: "A triangle multiplied by an octagon.", shape: () => duoprism(3, 8) },
   { name: "5\u20135 duoprism", note: "A pentagon multiplied by a pentagon. The tesseract is the 4\u20134 duoprism.", shape: () => duoprism(5, 5) },
-  { name: "Hypersphere", note: "The 4D sphere, shown as slices that are ordinary spheres.", smooth: true, shape: hypersphere },
-  { name: "Spherinder", note: "A ball stretched along the fourth dimension.", smooth: true, shape: spherinder },
-  { name: "Duocylinder", note: "A disc multiplied by a disc. It can roll in two separate directions.", smooth: true, shape: duocylinder },
+  { name: "Hypersphere", note: "The 4D sphere, shown as slices that are ordinary spheres.", smooth: true, shape: hypersphere, solid: () => ({ ball: true }) },
+  { name: "Spherinder", note: "A ball stretched along the fourth dimension.", smooth: true, shape: spherinder, solid: spherinderSolid },
+  { name: "Duocylinder", note: "A disc multiplied by a disc. It can roll in two separate directions.", smooth: true, shape: duocylinder, solid: duocylinderSolid },
   { name: "Hopf circles", note: "Circles on the hypersphere. Each one is linked with all the others.", smooth: true, shape: hopfCircles },
   { name: "Flat torus", note: "A smooth doughnut surface with no stretching, which needs 4D.", smooth: true, shape: flatTorus },
   { name: "Klein bottle", note: "One-sided, and in 4D it never passes through itself.", smooth: true, shape: kleinBottle },
@@ -390,4 +526,6 @@ const OBJECTS = [
   { name: "Complex exp", note: "The graph of the complex exponential. A spiral staircase from one side, a trumpet from another.", smooth: true, shape: complexExponential },
   { name: "Fractal 5-cell", note: "Copies of itself inside copies of itself. The 4D Sierpinski triangle.", shape: () => fractal(3) },
   { name: "Hyperchaos", note: "One endless path that never repeats, chaotic in two directions at once.", smooth: true, shape: chaos },
+  { name: "Tiger", note: "A doughnut in two directions at once. Its slices split in two and merge again.", smooth: true, shape: tiger, solid: tigerSolid },
+  { name: "Light cone", note: "The path of a flash of light through space and time, from Einstein's relativity.", smooth: true, shape: lightCone, solid: lightConeSolid },
 ];
