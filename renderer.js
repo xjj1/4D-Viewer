@@ -257,6 +257,219 @@ void main() {
   gl_Position = vec4(vUv * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
+// The views from inside, see walk.js. Each line of sight is followed until it meets
+// something. The only light is a lamp the visitor carries at the eyes. Its light
+// goes out and comes back along the line of sight, so the brightness of what is
+// seen follows exactly from the length and the end of that line.
+const INSIDE = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 vUv;
+uniform vec4 uAt, uRight, uUp, uTop, uGaze, uAhead;   // uTop: upwards on the screen
+uniform int uRays, uSteps;
+uniform float uPixel;
+uniform vec2 uLens;
+out vec4 outColor;
+
+const float LAMP = 5.5;
+const float HAZE = 0.05;   // how much the air swallows on the way, there and back
+
+// The visitor, made of rounded limbs from a to b (right, up, ahead of the eyes).
+const int LIMBS = 8;
+float limb(int i, out vec3 a, out vec3 b, out vec3 c) {
+  vec3 skin = vec3(0.55, 0.36, 0.26), shirt = vec3(0.2, 0.28, 0.38), cloth = vec3(0.16, 0.15, 0.15);
+  float s = (i & 1) == 0 ? 1.0 : -1.0;
+  if (i == 0) { a = vec3(0.0, 0.015, -0.015); b = vec3(0.0, -0.015, -0.005); c = vec3(0.12, 0.08, 0.06); return 0.042; }
+  if (i == 1) { a = vec3(0.0, -0.05, -0.01); b = vec3(0.0, -0.09, -0.015); c = skin; return 0.022; }
+  if (i < 4) { a = vec3(s * 0.045, -0.12, -0.015); b = vec3(s * 0.025, -0.27, -0.01); c = shirt; return 0.045; }
+  if (i < 6) { a = vec3(s * 0.095, -0.115, -0.015); b = vec3(s * 0.12, -0.32, 0.02); c = shirt; return 0.022; }
+  a = vec3(s * 0.035, -0.3, -0.01); b = vec3(s * 0.045, -0.64, -0.01); c = cloth;
+  return 0.034;
+}
+
+vec3 trace(vec4 p, vec4 d);
+void main() {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < uRays; i++) {
+    vec2 shift = uRays == 1 ? vec2(0.0) : vec2(float(i & 1) - 0.5, float(i >> 1) - 0.5) * 0.5 + vec2(0.12, -0.12) * float((i ^ (i >> 1)) & 1);
+    vec2 s = ((vUv * 2.0 - 1.0) + shift * uPixel / uLens * 2.0) * uLens;
+    // Tone each ray by itself, so that bright parts have smooth edges.
+    vec3 c = trace(uAt, normalize(uGaze + uRight * s.x + uTop * s.y));
+    sum += c / (1.0 + max(c.r, max(c.g, c.b)));
+  }
+  sum /= float(uRays);
+  outColor = vec4(sum / max(1.0 - max(sum.r, max(sum.g, sum.b)), 0.05), 1.0);
+}
+`;
+
+const ROOMS_FRAGMENT = INSIDE + `
+uniform highp sampler2D uPlan;   // from packRooms in walk.js
+uniform int uRoom;
+uniform float uReach;            // beyond this it is too dark to see anything
+const float BEAM = 0.028, KNOB = 0.06;   // radius of the edges and corners
+vec4 plan(int entry, int k) { return texelFetch(uPlan, ivec2((entry & 1) * 4 + k, entry >> 1), 0); }
+
+// A matte surface sends back light by the cosine of the angle, and lamp light
+// thins out with the square of the way.
+vec3 lit(vec3 paint, vec4 n, vec4 d, float far) {
+  return paint * max(-dot(n, d), 0.0) * LAMP / (far * far) * exp(-2.0 * HAZE * far);
+}
+
+// Distance to a rounded limb, and the direction out of it.
+float capsule(vec4 p, vec4 d, vec4 a, vec4 b, float r, out vec4 n) {
+  vec4 ba = b - a, oa = p - a;
+  float baba = dot(ba, ba), bard = dot(ba, d), baoa = dot(ba, oa), rdoa = dot(d, oa), oaoa = dot(oa, oa);
+  float A = baba - bard * bard, B = baba * rdoa - baoa * bard, C = baba * oaoa - baoa * baoa - r * r * baba;
+  float h = B * B - A * C, t = 1e9;
+  if (h >= 0.0 && A > 1e-9) {
+    float own = (-B - sqrt(h)) / A, y = baoa + own * bard;
+    if (y <= 0.0 || y >= baba) {
+      vec4 oc = y <= 0.0 ? oa : p - b;
+      float q = dot(d, oc), k = q * q - dot(oc, oc) + r * r;
+      own = k > 0.0 ? -q - sqrt(k) : 1e9;
+    }
+    if (own > 0.0) t = own;
+  }
+  vec4 q = oa + d * t;
+  n = (q - ba * clamp(dot(q, ba) / baba, 0.0, 1.0)) / r;
+  return t;
+}
+
+vec3 trace(vec4 p, vec4 d) {
+  int room = uRoom;
+  float far = 0.0;
+  for (int i = 0; i < uSteps; i++) {
+    vec4 head = plan(room, 0), centre = plan(room, 2);
+    int first = int(head.x), count = int(head.y), wall = first;
+    float t = 1e9;
+    vec4 from = p - centre;
+    for (int k = first; k < first + count; k++) {
+      vec4 other = plan(k, 0);   // divided by the distance of the face
+      float towards = dot(d, other);
+      if (towards < 1e-6) continue;
+      float own = (1.0 - dot(from, other)) / towards;
+      if (own < t) { t = own; wall = k; }
+    }
+    t = max(t, 0.0);
+    vec4 more = plan(wall, 2), across = plan(wall, 0) * more.x, n = vec4(0.0);
+    bool knobs = false;
+    float hit = 1e9;
+    vec3 paint = vec3(0.0);
+
+    // Edges: a line of sight that touches one within this cell leaves the cell
+    // through a face next to it. x and y are the distances to the two faces.
+    float x0 = more.x - dot(from, across), x1 = -dot(d, across);
+    for (int k = first; k < first + count; k++) {
+      if (k == wall) continue;
+      vec4 other = plan(k, 0);
+      float away = inversesqrt(dot(other, other)), y0 = away - dot(from, other) * away, y1 = -dot(d, other) * away;
+      // Quickly skip faces that stay far away on both ends of the line.
+      float between = dot(across, other) * away, square1 = 1.0 - between * between;
+      if (square1 < 1e-4 || min(y0, y0 + y1 * t) > KNOB) continue;
+      other *= away;
+      float A = x1 * x1 + y1 * y1 - 2.0 * between * x1 * y1;
+      float B = x0 * x1 + y0 * y1 - between * (x0 * y1 + x1 * y0);
+      float C = x0 * x0 + y0 * y0 - 2.0 * between * x0 * y0 - KNOB * KNOB * square1;
+      float h = B * B - A * C;
+      if (h < 0.0 || A < 1e-9) continue;
+      knobs = true;
+      h -= A * (KNOB * KNOB - BEAM * BEAM) * square1;
+      if (h < 0.0) continue;
+      float own = (-B - sqrt(h)) / A;
+      if (own < 0.0 || own > t + 1e-4 || own > hit) continue;
+      hit = own;
+      float x = x0 + x1 * own, y = y0 + y1 * own;
+      n = -normalize(across * (x - between * y) + other * (y - between * x));
+      paint = vec3(0.6, 0.58, 0.54);
+    }
+    // Round knobs where the edges meet.
+    int corner = int(head.w), corners = int(plan(room, 1).w);
+    if (knobs) for (int k = corner; k < corner + corners; k++) {
+      vec4 o = p - plan(k, 0);
+      float along = dot(o, d), h = along * along - dot(o, o) + KNOB * KNOB;
+      if (h <= 0.0) continue;
+      float own = -along - sqrt(h);
+      if (own < 0.0 || own > hit) continue;
+      hit = own;
+      n = (o + d * own) / KNOB;
+      paint = vec3(0.6, 0.58, 0.54);
+    }
+    if (head.z > 0.0) {
+      vec4 o = p - plan(room, 3);
+      float along = dot(o, d), h = along * along - dot(o, o) + head.z * head.z, own = -along - sqrt(max(h, 0.0));
+      if (h > 0.0 && own > 0.0 && own < hit) {
+        hit = own;
+        n = (o + d * own) / head.z;
+        paint = plan(room, 1).rgb;
+      }
+    }
+    // Your own body is only seen after the light has been round.
+    if (i > 0 && room == uRoom) for (int k = 0; k < LIMBS; k++) {
+      vec3 a, b, c;
+      float r = limb(k, a, b, c);
+      vec4 out1;
+      float own = capsule(p, d, uAt + uRight * a.x + uUp * a.y + uAhead * a.z, uAt + uRight * b.x + uUp * b.y + uAhead * b.z, r, out1);
+      if (own < hit) { hit = own; n = out1; paint = c; }
+    }
+    if (hit < t + 1e-3) return lit(paint, n, d, far + hit);
+
+    p += d * t;
+    far += t;
+    d = normalize(d - x1 * (plan(wall, 1) - across));
+    room = int(more.y);
+    if (far > uReach) break;
+  }
+  return vec3(0.0);
+}`;
+
+const SPHERE_FRAGMENT = INSIDE + `
+uniform vec4 uBalls[24];   // from sphereBalls in walk.js
+const float SIZE = 0.35;   // of the visitor
+const float ROUND = 6.2831853;
+
+// The first angle after \`least\` at which a cos + b sin = c, or a large number.
+float meet(float a, float b, float c, float least) {
+  float r = length(vec2(a, b));
+  if (abs(c) >= r) return 1e9;
+  return mod(atan(b, a) - acos(c / r) - least, ROUND) + least;
+}
+
+vec4 inSpace(vec3 b) {
+  b *= SIZE;
+  float away = max(length(b), 1e-5);
+  return uAt * cos(away) + (uRight * b.x + uUp * b.y + uAhead * b.z) / away * sin(away);
+}
+
+vec3 trace(vec4 p, vec4 d) {
+  float best = 1e9, size = 0.0;
+  vec4 middle = vec4(0.0);
+  vec3 paint = vec3(0.0);
+  for (int i = 0; i < 24; i++) {
+    float r = i < 8 ? 0.13 : 0.09;
+    float t = meet(dot(p, uBalls[i]), dot(d, uBalls[i]), cos(r), 0.0);
+    if (t < best) {
+      best = t;
+      middle = uBalls[i];
+      paint = i % 4 == 0 ? vec3(0.55, 0.2, 0.15) : i % 4 == 1 ? vec3(0.2, 0.32, 0.5) : i % 4 == 2 ? vec3(0.6, 0.48, 0.22) : vec3(0.62, 0.6, 0.55);
+    }
+  }
+  // Your own body is only seen after the light has been round. Limbs as rows of balls.
+  if (best > 5.5) for (int k = 0; k < LIMBS; k++) for (int j = 0; j < 4; j++) {
+    vec3 a, b, c;
+    float r = limb(k, a, b, c) * SIZE;
+    vec4 m = inSpace(mix(a, b, float(j) / 3.0));
+    float t = meet(dot(p, m), dot(d, m), cos(r), 3.0);
+    if (t < best) { best = t; middle = m; paint = c; }
+  }
+  if (best > 100.0) return vec3(0.0);
+  vec4 q = p * cos(best) + d * sin(best), ahead = d * cos(best) - p * sin(best);
+  vec4 n = normalize(q - middle * dot(q, middle));
+  // Here light thins out with the square of the sine: it spreads up to a quarter of
+  // the way round, and comes together again by half way.
+  float spread = max(abs(sin(best)), 0.02);
+  return paint * max(-dot(n, ahead), 0.0) * LAMP * 0.16 / (spread * spread) * exp(-2.0 * HAZE * 14.0 * best);
+}`;
+
 const COMBINE_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -308,12 +521,13 @@ void main() {
 // What each level draws. pixels: picture pixels for each CSS pixel, at most what
 // the screen has. samples: edge smoothing. sides, rows, columns: roundness of
 // lines and dots. glow: number of blur steps. bubbles: fineness of that view. shadows:
-// size of the shadow pictures, 0 for none.
+// size of the shadow pictures, 0 for none. rays, reach: for the view from inside,
+// lines of sight for each pixel and how far they go.
 const QUALITY = [
-  { name: "High", pixels: 2, samples: 4, sides: 14, rows: 14, columns: 22, glow: 6, bubbles: 1, shadows: 2048 },
-  { name: "Medium", pixels: 1, samples: 4, sides: 8, rows: 8, columns: 12, glow: 6, bubbles: 1, shadows: 1024 },
-  { name: "Low", pixels: 0.75, samples: 2, sides: 6, rows: 6, columns: 8, glow: 5, bubbles: 0.5, shadows: 0 },
-  { name: "Lowest", pixels: 0.5, samples: 0, sides: 4, rows: 4, columns: 6, glow: 4, bubbles: 0.5, shadows: 0 },
+  { name: "High", pixels: 2, samples: 4, sides: 14, rows: 14, columns: 22, glow: 6, bubbles: 1, shadows: 2048, rays: 3, reach: 13 },
+  { name: "Medium", pixels: 1, samples: 4, sides: 8, rows: 8, columns: 12, glow: 6, bubbles: 1, shadows: 1024, rays: 2, reach: 11 },
+  { name: "Low", pixels: 0.75, samples: 2, sides: 6, rows: 6, columns: 8, glow: 5, bubbles: 0.5, shadows: 0, rays: 1, reach: 9 },
+  { name: "Lowest", pixels: 0.5, samples: 0, sides: 4, rows: 4, columns: 6, glow: 4, bubbles: 0.5, shadows: 0, rays: 1, reach: 7 },
 ];
 
 function hexToLinear(hex) {
@@ -632,7 +846,7 @@ function createRenderer(canvas) {
   function draw(view, look) {
     if (!targets || gl.isContextLost()) return;
     const { tubes, balls, faces } = look.slice ? cut : look.bubbles ? round : whole;
-    const { w, h, scene, sheets, image, faceColor, faceWeight, combined, glow } = targets;
+    const { w, h, scene, sheets, image, faceColor, faceWeight, combined } = targets;
 
     let fromLight = false, faceShade = 0;
     const use = (prog, radius) => {
@@ -747,7 +961,56 @@ function createRenderer(canvas) {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       picture = combined;
     }
+    finish(picture, look);
+  }
 
+  // plan: what packRooms returns, or null for the hypersphere with these balls.
+  let inside = null;
+  function setInside(plan, balls) {
+    inside ||= { rooms: program(SCREEN_VERTEX, ROOMS_FRAGMENT), sphere: program(SCREEN_VERTEX, SPHERE_FRAGMENT), plan: gl.createTexture() };
+    if (!plan) {
+      gl.useProgram(inside.sphere.p);
+      gl.uniform4fv(inside.sphere.at("uBalls"), balls);
+      return;
+    }
+    const rows = Math.ceil(plan.length / 32), padded = new Float32Array(rows * 32);
+    padded.set(plan);
+    gl.bindTexture(gl.TEXTURE_2D, inside.plan);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 8, rows, 0, gl.RGBA, gl.FLOAT, padded);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  // The view from inside. me: see walk.js; without a room it is in the hypersphere.
+  // lens: half the width and height of the view, at distance 1.
+  function drawInside(me, gaze, top, lens, look) {
+    if (!targets || gl.isContextLost()) return;
+    const prog = me.room === undefined ? inside.sphere : inside.rooms;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(empty);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targets.image.buffer);
+    gl.viewport(0, 0, targets.w, targets.h);
+    gl.useProgram(prog.p);
+    for (const [name, value] of [["uAt", me.at], ["uRight", me.right], ["uUp", me.up], ["uTop", top], ["uGaze", gaze], ["uAhead", me.ahead]]) {
+      gl.uniform4fv(prog.at(name), value);
+    }
+    gl.uniform2fv(prog.at("uLens"), lens);
+    gl.uniform1f(prog.at("uPixel"), 2 * lens[1] / targets.h);
+    gl.uniform1i(prog.at("uRays"), quality.rays);
+    if (me.room !== undefined) {
+      bindTextures(prog, { uPlan: { texture: inside.plan } });
+      gl.uniform1i(prog.at("uSteps"), 40);
+      gl.uniform1f(prog.at("uReach"), quality.reach);
+      gl.uniform1i(prog.at("uRoom"), me.room);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    finish(targets.image, { glow: look.glow * 0.2 });
+  }
+
+  function finish(picture, look) {
+    const { w, h, glow } = targets;
     // Glow: shrink step by step, then add the blurred levels back together.
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
@@ -775,5 +1038,5 @@ function createRenderer(canvas) {
     }
   }
 
-  return { software, setQuality, setShape, movePoints, setBubbles, setSlice, resize, draw };
+  return { software, setQuality, setShape, movePoints, setBubbles, setSlice, resize, draw, setInside, drawInside };
 }

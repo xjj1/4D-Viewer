@@ -134,6 +134,12 @@ let sweepTime = 0;
 let wantBubbles = false;
 let bubbles;
 
+// Being inside a shape. null when not inside, see walk.js.
+let walk = null;
+let plan = null;               // its rooms, as sent to the graphics card
+let alone = false;             // walking by itself
+const keys = new Set();        // keys held down
+
 // Flat-sided shapes can be folded out into 3D.
 let net = null;                // made when first needed for a shape
 let unfolded = 0;              // from 0 to 1
@@ -175,6 +181,8 @@ let original = null;           // edges and faces of the selected object, unedit
 
 // Shapes that list their own cells are not convex.
 const canUnfold = (o) => !o.smooth && !o.cells;
+const isHypersphere = (o) => o.shape === hypersphere;
+const canEnter = (o) => canUnfold(o) || isHypersphere(o);
 
 function showOriginal() {
   const o = OBJECTS[selected];
@@ -209,6 +217,8 @@ function selectObject(i) {
   forgetSpeed();
   const o = OBJECTS[i];
   if (o.shape && !o.vertices) Object.assign(o, o.shape());
+  leaveRooms();
+  $("enter").hidden = !canEnter(o);
   setUnfolded(0);
   stopFolding();
   net = null;
@@ -220,6 +230,75 @@ function selectObject(i) {
   showCoordinates();
   showError("");
   [...$("objects").children].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+}
+
+// ---------- Inside a shape ----------
+
+function enterRooms() {
+  const o = OBJECTS[selected];
+  $("slice").checked = $("bubbles").checked = false;
+  showView();
+  stopFolding();
+  setUnfolded(0);
+  glide = null;
+  keys.clear();
+  if (isHypersphere(o)) {
+    walk = createFloat();
+    plan = null;
+  } else {
+    const fitted = o.vertices.map(fitting(o.vertices)), rooms = makeRooms(fitted, findCells(fitted, original.faces));
+    walk = createWalk(rooms);
+    plan = packRooms(rooms);
+  }
+  if (renderer) renderer.setInside(plan, sphereBalls());
+  alone = !reducedMotion;
+  forgetSpeed();
+  describeRooms();
+  showRooms();
+}
+
+function leaveRooms() {
+  if (!walk) return;
+  walk = null;
+  forgetSpeed();
+  showRooms();
+}
+
+function describeRooms() {
+  const { rooms } = walk, loop = rooms && { 8: 4, 24: 6, 120: 10 }[rooms.length];
+  $("aboutRooms").textContent = !rooms
+    ? "This space is curved evenly and has no edges, only a few balls to look at. Things look smaller up to a quarter of the way round, and then larger again. Light that meets nothing goes all the way round, so you see your own back, spread over the whole background."
+    : `You float through the ${rooms.length} cells. They are empty, and only the edges of the shape are there, as thin beams. Light goes straight on from cell to cell, as you do.`
+      + (loop ? ` After ${loop} cells straight on it is back, so you can see yourself from behind.` : "")
+      + " Along the edges a part of ordinary space is missing. That is why things behind them can appear twice.";
+}
+
+function showRooms() {
+  $("enter").textContent = walk ? "Go outside" : "Go inside";
+  $("legend").hidden = !!walk || $("slice").checked;
+  $("walking").hidden = !walk;
+  showSpin();
+}
+
+function drawRooms() {
+  const { me } = walk, half = 0.75, wide = width / height;
+  const lens = wide > 1 ? [half * wide, half] : [half, half / wide];
+  const top = mix4(me.up, me.ahead, Math.cos(me.pitch), -Math.sin(me.pitch));
+  renderer.drawInside(me, walk.gaze(), top, lens, look);
+}
+
+function moveInside(seconds) {
+  const held = (...names) => names.some((n) => keys.has(n)) ? 1 : 0;
+  const forward = held("w", "arrowup") - held("s", "arrowdown"), sideways = held("d") - held("a");
+  const turning = held("arrowright", "e") - held("arrowleft", "q");
+  if (forward || sideways || turning) {
+    if (alone) {
+      alone = false;
+      showSpin();
+    }
+    if (turning) walk.look(turning * TURN_SPEED * seconds, 0);
+    if (forward || sideways) walk.go(forward, sideways, seconds);
+  } else if (alone && !pointers.size) walk.wander(seconds);
 }
 
 function setUnfolded(amount) {
@@ -377,6 +456,7 @@ function liesInSlice() {
 
 function draw() {
   if (!renderer) return;
+  if (walk) return drawRooms();
   look.slice = $("slice").checked && !liesInSlice();
   if (look.slice) {
     if (!slicer) {
@@ -414,6 +494,7 @@ canvas.addEventListener("webglcontextrestored", () => {
   startRenderer();
   if (renderer) renderer.setShape(shape);
   bubbles = undefined;
+  if (renderer && walk) renderer.setInside(plan, sphereBalls());
   resize();
 });
 
@@ -423,6 +504,11 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (window.devicePixelRatio !== screenScale) resize();   // moved to another screen
+  if (walk) {
+    moveInside(dt);
+    draw();
+    return requestAnimationFrame(frame);
+  }
   if (!pointers.size) {
     if (spinOn) for (const plane of spinning) {
       rotate(orientation, "XYZW".indexOf(plane[0]), "XYZW".indexOf(plane[1]), SPIN_SPEED * dt);
@@ -478,8 +564,12 @@ canvas.addEventListener("pointermove", (e) => {
     const other = [...pointers].find(([id]) => id !== e.pointerId)[1];
     const before = Math.hypot(p.x - other.x, p.y - other.y);
     const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
-    if (before > 0) setZoom(zoom * after / before);
+    if (walk) walk.go(Math.sign(after - before), 0, Math.min(0.1, Math.abs(after - before) * 0.006));
+    else if (before > 0) setZoom(zoom * after / before);
     glide = null;
+  } else if (pointers.size === 1 && walk) {
+    // Drag the view, as if turning your head.
+    walk.look(-dx * 0.0035, dy * 0.0035);
   } else if (pointers.size === 1) {
     const in4d = mode === "4d" || e.shiftKey || p.right;
     if (mode === "move" && !in4d) {
@@ -515,10 +605,23 @@ document.addEventListener("contextmenu", (e) => { if (performance.now() - rightR
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
   const pixels = [1, 33, 600][e.deltaMode];   // some browsers count in lines or pages
-  setZoom(zoom * Math.exp(-e.deltaY * pixels * 0.001));
+  if (walk) walk.go(-Math.sign(e.deltaY), 0, Math.min(0.25, Math.abs(e.deltaY * pixels) * 0.0015));
+  else setZoom(zoom * Math.exp(-e.deltaY * pixels * 0.001));
 }, { passive: false });
 
+// Inside a shape, keys work wherever the focus is, except in the panel's fields.
+const walkKeys = ["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"];
+document.addEventListener("keydown", (e) => {
+  const key = e.key.toLowerCase();
+  if (!walk || !walkKeys.includes(key) || e.ctrlKey || e.altKey || e.metaKey || e.target.closest("input:not([type=checkbox]), select, textarea")) return;
+  e.preventDefault();
+  keys.add(key);
+});
+document.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener("blur", () => keys.clear());
+
 canvas.addEventListener("keydown", (e) => {
+  if (walk) return;
   const step = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
   if (!step) return;
   e.preventDefault();
@@ -545,7 +648,8 @@ OBJECTS.forEach((o, i) => addButton("objects", o.name, () => selectObject(i)));
 
 function showSpin() {
   for (const b of $("planes").children) b.setAttribute("aria-pressed", spinning.has(b.textContent));
-  $("spin").textContent = spinOn && spinning.size ? "Stop spinning" : "Start spinning";
+  if (walk) $("spin").textContent = alone ? "Stop floating" : "Float by itself";
+  else $("spin").textContent = spinOn && spinning.size ? "Stop spinning" : "Start spinning";
 }
 
 function setSpin(planes) {
@@ -567,6 +671,10 @@ for (const plane of ["XY", "XZ", "YZ", "XW", "YW", "ZW"]) {
 }
 
 $("spin").addEventListener("click", () => {
+  if (walk) {
+    alone = !alone;
+    return showSpin();
+  }
   spinOn = !(spinOn && spinning.size);
   if (spinOn && !spinning.size) spinning.add("XW");
   if (!spinOn) glide = null;
@@ -618,6 +726,7 @@ for (const key of ["glow", "faces", "lines"]) {
 $("slice").checked = false;
 $("sweep").checked = sweeping;
 function showView() {
+  if ($("slice").checked || $("bubbles").checked) leaveRooms();
   const slicing = $("slice").checked;
   forgetSpeed();
   wantBubbles = $("bubbles").checked;
@@ -634,13 +743,17 @@ for (const [id, other] of [["slice", "bubbles"], ["bubbles", "slice"]]) {
   });
 }
 
+$("enter").addEventListener("click", () => (walk ? leaveRooms() : enterRooms()));
+
 $("unfold").value = 0;
 $("unfold").addEventListener("input", () => {
+  leaveRooms();
   stopFolding();
   setUnfolded(+$("unfold").value);
 });
 $("folding").checked = false;
 $("folding").addEventListener("change", () => {
+  leaveRooms();
   folding = $("folding").checked;
   if (!folding && unfolded < 0.0025) setUnfolded(0);   // as good as closed
   // Carry on from where it is: undo the smoothing, then the wave.
@@ -656,12 +769,13 @@ $("position").addEventListener("input", () => {
   sweeping = $("sweep").checked = false;
 });
 
-$("reset").addEventListener("click", resetView);
+$("reset").addEventListener("click", () => (walk ? enterRooms() : resetView()));
 // Opening shows the original coordinates, so make the picture match them.
 $("editor").addEventListener("toggle", () => { if ($("editor").open) selectObject(selected); });
 $("restore").addEventListener("click", () => selectObject(selected));
 
 $("coords").addEventListener("input", () => {
+  leaveRooms();
   const count = OBJECTS[selected].vertices.length;
   stopFolding();
   let list;

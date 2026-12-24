@@ -35,6 +35,8 @@ The scripts load in this order and share global names. They are plain scripts, n
 
 The human has a `fall` function instead, and is only skin while it falls, so its slices are lines then. `setFallen` in `viewer.js` has it move the points of the current shape in place, and sends only those to the graphics card (`movePoints`). Each shard stays rigid, and its position depends only on the amount, so it also works backwards.
 
+`walk.js` moves the visitor inside a shape. `makeRooms` prepares the cells, enlarged so that the closest face is 1 away from the middle of its cell. At a face, the part of a direction that leads out of the old cell (`out`) becomes the part that leads into the new one (`into`), and the rest stays the same. Moves stop exactly at every face, because small steps can cut the corner at an edge and end up elsewhere. `ROOMS_FRAGMENT` in `renderer.js` follows every line of sight by the same rule and reads the cells from a texture made by `packRooms`. If you change the rule, change both. The only light is at the eyes, so its way is the line of sight itself, and no light has to be guessed. The hypersphere has its own `createFloat` and `SPHERE_FRAGMENT`, where straight lines are great circles and all lengths are angles.
+
 The quality levels are in `QUALITY` in `renderer.js`. The menu offers only Auto, Medium and Low; Auto uses all four. In Auto, `watchSpeed` in `viewer.js` lowers the level after two slow spells in a row, and may try a higher one again after the object or view changes. To test without a graphics card, start Edge with `--disable-gpu`. Do not add `--enable-unsafe-swiftshader`: the processor drawing it switches to was about three times slower.
 
 When an object is selected, `viewer.js` centres and scales its points and sends them to the graphics card once (`setShape`). For each frame it only sends a 4×4 rotation matrix. The rest happens in the shaders in `renderer.js`:
@@ -79,6 +81,7 @@ node --check slicer.js
 node --check bubbles.js
 node --check nets.js
 node --check renderer.js
+node --check walk.js
 node --check viewer.js
 gofmt -l .
 go vet .

@@ -67,6 +67,23 @@ It works for every object with flat sides that does not cave in: the six regular
 |:---:|:---:|:---:|
 | 120-cell, opening | 120 dodecahedra | 600 tetrahedra |
 
+### Go inside
+
+![Inside the 120-cell](docs/screenshots/inside-120-cell.png)
+
+Press **Go inside** to float through the cells of any flat-sided object. They are empty, and only the edges of the shape are there, as thin beams, with a few painted balls to look at. There is no trick in the picture: light goes straight on from cell to cell, as you do.
+
+| ![Inside the tesseract](docs/screenshots/inside-tesseract.png) | ![Inside the 24-cell](docs/screenshots/inside-24-cell.png) | ![Inside the hypersphere](docs/screenshots/inside-hypersphere.png) |
+|:---:|:---:|:---:|
+| Tesseract | 24-cell | Hypersphere |
+
+- **The light** is a lamp you carry. It gets weaker with the square of the distance, there and back along your line of sight.
+- **Yourself:** after 4 cells straight on in the tesseract, 6 in the 24-cell or 10 in the 120-cell, you are back where you started. Light does the same, so you can see yourself from behind.
+- **Double pictures:** along every edge, a part of ordinary space is missing. Light that passes on both sides of an edge shows the same thing twice.
+- **The hypersphere** has no edges and is curved evenly. Things look smaller up to a quarter of the way round, and then larger again.
+
+Drag to look around. Move with W A S D or the arrow keys, or by scrolling. Look up or down to go that way. The button in the corner makes it float by itself.
+
 ### The 4D human
 
 | ![4D human](docs/screenshots/human.png) | ![Slice through the middle](docs/screenshots/human-slice.png) | ![Slice near the edge](docs/screenshots/human-edge.png) | ![Crumbling](docs/screenshots/human-crumbling.png) |
@@ -122,6 +139,7 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o "dist/4D Viewer.exe" .
 | `objects.js` | The objects and the formulas for the curved ones |
 | `viewer.js` | 4D rotation, projection, dragging and controls |
 | `bubbles.js` | Prepares objects for the bubble view |
+| `walk.js` | Moving around inside a shape |
 | `nets.js` | Unfolds flat-sided objects |
 | `human.js`, `human-data.js` | The human figure |
 | `slicer.js` | Cuts objects for the slice view |

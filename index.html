@@ -32,6 +32,7 @@
   button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
   :focus-visible { outline: 2px solid var(--near); outline-offset: 2px; }
   canvas:focus-visible { outline-offset: -3px; }
+  #enter { width: 100%; margin-top: 12px; }
   #reset { width: 100%; margin-top: 6px; }
   #spin { position: absolute; right: 24px; bottom: 20px; width: 124px; background: var(--panel); }
   .corner { position: absolute; right: 16px; top: 16px; display: flex; gap: 8px; }
@@ -110,6 +111,12 @@
     <p>Blown up like a balloon onto a 4D sphere. Turned in 4D, bubbles swell out to infinity and come back inside out.</p>
     <p id="noBubbles" hidden>This goes through its own centre, so it can't be blown up. You see it as usual.</p>
   </div>
+  <button type="button" id="enter" hidden>Go inside</button>
+  <div id="walking" hidden>
+    <p id="aboutRooms"></p>
+    <p>The only light is the lamp you carry. It gets weaker with the square of the distance, as real light does.</p>
+    <p>Drag to look around. Move with W A S D or the arrow keys, or scroll. Look up or down to go that way.</p>
+  </div>
   <div id="unfolding" hidden>
     <label class="slider"><span id="unfoldName">Unfold</span> <input type="range" id="unfold" min="0" max="1" step="0.005"></label>
     <label class="check"><input type="checkbox" id="folding"> <span id="foldingName"></span></label>
@@ -144,6 +151,7 @@
 <script src="slicer.js"></script>
 <script src="bubbles.js"></script>
 <script src="nets.js"></script>
+<script src="walk.js"></script>
 <script src="renderer.js"></script>
 <script src="viewer.js"></script>
 </body>
