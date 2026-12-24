@@ -11,7 +11,7 @@ const PALETTES = {
   Ice: ["#1d3fa8", "#2f8fe0", "#7fe0e8", "#f4fbff"],
   Aurora: ["#2436b8", "#10b38a", "#a4e356", "#f26fd8"],
   Neon: ["#00d9ff", "#6d4bff", "#ff2fae", "#ffee4a"],
-  Gold: ["#33415c", "#8a7f86", "#d9a441", "#ffe7a8"],
+  Mono: ["#2b2b2b", "#6e6e6e", "#b4b4b4", "#ffffff"],
 };
 const EYE_W = 2.2;            // viewer distance along w (4D -> 3D)
 const EYE_Z = 4;              // viewer distance along z (3D -> 2D)
