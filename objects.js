@@ -267,6 +267,67 @@ function calabiYau() {
   return combine(patches);
 }
 
+// A sphere tied in a knot, which needs four dimensions. A string with a trefoil
+// knot in it, both ends fixed to a plane, is spun once around that plane.
+const knottedSphere = () => surface((u, v) => {
+  const a = 2 * PI * u, t = 2.15 * sin(PI * (v - 0.5));
+  const height = Math.sqrt(Math.max(0, 2.15 ** 4 - 4 * 2.15 ** 2 - (t ** 4 - 4 * t ** 2)));
+  return [0.6 * (t ** 3 - 3 * t), 0.14 * (t ** 5 - 10 * t), height * cos(a), height * sin(a)];
+}, { nu: 128, nv: 256, every: 16, closeU: true });
+
+// A 5-cell made of five half-size copies of itself, each made of five more, and
+// so on.
+function fractal(depth) {
+  const corners = OBJECTS.find((o) => o.name === "5-cell").vertices;
+  let centres = [[0, 0, 0, 0]], size = 1;
+  for (let d = 0; d < depth; d++) {
+    size /= 2;
+    centres = centres.flatMap((c) => corners.map((p) => p.map((x, k) => c[k] + x * size)));
+  }
+  const vertices = [], edges = [], faces = [], known = new Map();
+  for (const c of centres) {
+    // Neighbouring copies touch, so they share points.
+    const at = corners.map((p) => {
+      const point = p.map((x, k) => c[k] + x * size), key = point.map((x) => Math.round(x * 1e6)).join();
+      if (!known.has(key)) known.set(key, vertices.push(point) - 1);
+      return known.get(key);
+    });
+    for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) {
+      edges.push([at[i], at[j]]);
+      for (let k = j + 1; k < 5; k++) faces.push([at[i], at[j], at[k]]);
+    }
+  }
+  return { vertices, edges, faces };
+}
+
+// The path of a point pushed around by a 4D version of the Lorenz equations.
+// It never repeats, and tiny changes to the start give a different path.
+function chaos() {
+  const push = ([x, y, z, w]) => [10 * (y - x) + w, 28 * x - y - x * z, x * y - 8 / 3 * z, -y * z - w];
+  const add = (p, q, t) => p.map((x, k) => x + q[k] * t);
+  const step = 0.0025, path = [];
+  let p = [1, 1, 1, 1];
+  for (let i = 0; i < 34000; i++) {
+    const a = push(p), b = push(add(p, a, step / 2)), c = push(add(p, b, step / 2)), d = push(add(p, c, step));
+    p = p.map((x, k) => x + step / 6 * (a[k] + 2 * b[k] + 2 * c[k] + d[k]));
+    if (i > 4000 && i % 2 === 0) path.push(p);   // skip the way in from the start
+  }
+  // The four directions have very different sizes, so give them equal weight.
+  const low = [0, 1, 2, 3].map((k) => path.reduce((m, q) => Math.min(m, q[k]), Infinity));
+  const high = [0, 1, 2, 3].map((k) => path.reduce((m, q) => Math.max(m, q[k]), -Infinity));
+  return {
+    vertices: path.map((q) => q.map((x, k) => 2 * (x - low[k]) / (high[k] - low[k]) - 1)),
+    edges: path.slice(1).map((_, i) => [i, i + 1]),
+    faces: [],
+  };
+}
+
+// The graph of z -> e to the power z.
+const complexExponential = () => surface((u, v) => {
+  const x = 3.3 * v - 2.2, y = 4 * PI * (u - 0.5);
+  return [x, y / 2, Math.exp(x) * cos(y), Math.exp(x) * sin(y)];
+}, { nu: 256, nv: 64, every: 16 });
+
 const OBJECTS = [
   {
     name: "Tesseract",
@@ -325,4 +386,8 @@ const OBJECTS = [
   { name: "Projective plane", note: "A sphere with opposite points joined. One-sided.", smooth: true, shape: projectivePlane },
   { name: "Complex z\u00b2", note: "The graph of squaring a complex number.", smooth: true, shape: complexSquare },
   { name: "Calabi\u2013Yau", note: "A slice of the space string theory uses for its hidden dimensions.", smooth: true, shape: calabiYau },
+  { name: "Knotted sphere", note: "A sphere tied in a knot that cannot be undone. Only possible in 4D.", smooth: true, shape: knottedSphere },
+  { name: "Complex exp", note: "The graph of the complex exponential. A spiral staircase from one side, a trumpet from another.", smooth: true, shape: complexExponential },
+  { name: "Fractal 5-cell", note: "Copies of itself inside copies of itself. The 4D Sierpinski triangle.", shape: () => fractal(3) },
+  { name: "Hyperchaos", note: "One endless path that never repeats, chaotic in two directions at once.", smooth: true, shape: chaos },
 ];

@@ -14,8 +14,10 @@ Drag to rotate four-dimensional objects, in 3D and through the fourth dimension.
 | 600-cell | 120-cell | Calabi–Yau surface |
 | ![Spherinder](docs/screenshots/spherinder.png) | ![Duocylinder](docs/screenshots/duocylinder.png) | ![5–5 duoprism](docs/screenshots/5-5-duoprism.png) |
 | Spherinder | Duocylinder | 5–5 duoprism |
+| ![Knotted sphere](docs/screenshots/knotted-sphere.png) | ![Fractal 5-cell](docs/screenshots/fractal-5-cell.png) | ![Hyperchaotic attractor](docs/screenshots/hyperchaos.png) |
+| Knotted sphere | Fractal 5-cell | Hyperchaos |
 
-There are 18 objects: the 13 pictured here, plus the 5-cell, the 16-cell, the 3–3 and 3–8 duoprisms, and the complex z² surface. They include all six regular 4D shapes.
+There are 22 objects: the 16 pictured here, plus the 5-cell, the 16-cell, the 3–3 and 3–8 duoprisms, and the graphs of complex z² and the complex exponential. They include all six regular 4D shapes.
 
 ## Run it
 

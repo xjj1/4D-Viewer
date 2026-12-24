@@ -82,6 +82,9 @@ windres -i icon.rc -O coff -F pe-x86-64 -o icon_windows_amd64.syso
 
 ## Ideas
 
+- Slicing: show only the 3D cross-section of an object at a movable w, the way a flat creature would see a 3D object pass by
+- Stereographic projection: the regular shapes drawn as curved bubbles that turn inside out through infinity
+- Unfolding the tesseract into its cross of eight cubes
 - More duoprisms: add a line to `OBJECTS` using `duoprism(p, q)`
 - Save edited coordinates
 - Sign the exe, so Windows does not warn about it
