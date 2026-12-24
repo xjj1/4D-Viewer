@@ -31,7 +31,7 @@ The scripts load in this order and share global names. They are plain scripts, n
 5. `renderer.js` defines `createRenderer(canvas)`, which holds all WebGL code and shaders.
 6. `viewer.js` holds the state, 4D maths, dragging and controls, and runs the frame loop.
 
-The tesseract has an `unfold` function in `objects.js`, which returns the eight hinged cubes for any opening from 0 to 1. `setUnfolded` in `viewer.js` swaps that in for the usual shape.
+`nets.js` unfolds any convex flat-sided shape (`makeNet`). It takes the cells from `findCells`, starts with the one facing w, and attaches the others outwards from there, each where it does not run into those already placed. A child cell turns about the face it shares with its parent. `setUnfolded` in `viewer.js` replaces the usual shape with `net.place(amount)`. Shapes that are `smooth` or list their own `cells` cannot unfold (`canUnfold`).
 
 The human has a `fall` function instead, and is only skin while it falls, so its slices are lines then. `setFallen` in `viewer.js` has it move the points of the current shape in place, and sends only those to the graphics card (`movePoints`). Each shard stays rigid, and its position depends only on the amount, so it also works backwards.
 
@@ -57,10 +57,11 @@ The full screen button makes only `<main>` full screen: the picture, its two cor
 - **The first browser process ending does not mean the window closed.** When a new exe is first opened from Explorer, Windows sets `__COMPAT_LAYER`, and Edge restarts itself if it inherits that. `main.go` removes the variable and also waits for every process in its job object. To test the launcher, open a freshly built exe through Explorer, because later starts and starts from a terminal do not show the problem.
 - **New page files must be added to the `//go:embed` line** in `main.go`, or they will be missing from the exe.
 - **Edges and faces** are worked out automatically for small regular shapes. Shapes from generator functions supply their own, except the 600-cell and the snub 24-cell, which use the automatic ones.
+- **Light and shadows** are in `LIGHT` and `SHADING` in `renderer.js`. The light has a fixed place. The lines and the faces each have their own shadow picture, because the shadow of a face is only as dark as the face is solid. Shadows are off at the two lowest quality levels. The floor is hidden in the bubble view.
 - **To add a curved object,** write a function that returns `surface(...)`, or `combine([...])` for several, and add a line with `shape` and `smooth: true` to `OBJECTS`. If it is the boundary of a solid, also give it a `solid` function (see `boxes`), or its slices will be curves instead of closed bodies. Place it so that the default XW spin changes its slice.
 - **For the bubble view,** no side of a curved mesh should be longer than about 0.3, seen as an angle from the centre. Longer ones do not bend, and break up near infinity.
 - **Lines at 0 disappear, but the picture must never be empty.** Thin lines stay until the faces are clear, and slices of curved solids always keep faint faces. Both rules are in `draw` in `renderer.js`.
-- **Unfolding changes the spin** to XZ, because turning in W makes the flat cross look squashed. The earlier planes come back when it is folded up.
+- **Unfolding changes the spin** to XZ, because turning in W makes the flat pieces look squashed. The earlier planes come back when it is folded up.
 - **`smooth: true`** is for curved shapes: thin lines, no balls, and no fading of faces by their number.
 - **The coordinate editor is only filled while it is open.** Laying out tens of thousands of lines takes the browser over half a second.
 - **Editing coordinates in the panel** cannot change the number of points to more than 600, because finding edges compares every pair.
@@ -76,6 +77,7 @@ node --check human.js
 node --check objects.js
 node --check slicer.js
 node --check bubbles.js
+node --check nets.js
 node --check renderer.js
 node --check viewer.js
 gofmt -l .

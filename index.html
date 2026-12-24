@@ -108,7 +108,7 @@
   <label class="check"><input type="checkbox" id="bubbles"> Show as bubbles</label>
   <div id="bubbling" hidden>
     <p>Blown up like a balloon onto a 4D sphere. Turned in 4D, bubbles swell out to infinity and come back inside out.</p>
-    <p id="noBubbles" hidden>This object goes through its own centre, so it can't be blown up. You see it as usual.</p>
+    <p id="noBubbles" hidden>This goes through its own centre, so it can't be blown up. You see it as usual.</p>
   </div>
   <div id="unfolding" hidden>
     <label class="slider"><span id="unfoldName">Unfold</span> <input type="range" id="unfold" min="0" max="1" step="0.005"></label>
@@ -125,6 +125,7 @@
   <label class="slider">Glow <input type="range" id="glow" min="0" max="1.5" step="0.01"></label>
   <label class="slider">Faces <input type="range" id="faces" min="0" max="1" step="0.01"></label>
   <label class="slider">Lines <input type="range" id="lines" min="0" max="4" step="0.05"></label>
+  <label class="check"><input type="checkbox" id="floor"> Floor with a shadow</label>
 
   <h2>Spin automatically</h2>
   <div class="grid thirds" id="planes"></div>
@@ -142,6 +143,7 @@
 <script src="objects.js"></script>
 <script src="slicer.js"></script>
 <script src="bubbles.js"></script>
+<script src="nets.js"></script>
 <script src="renderer.js"></script>
 <script src="viewer.js"></script>
 </body>

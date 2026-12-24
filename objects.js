@@ -462,56 +462,6 @@ const complexExponential = () => surface((u, v) => {
   return [x, y / 2, Math.exp(x) * cos(y), Math.exp(x) * sin(y)];
 }, { nu: 256, nv: 64, every: 16 });
 
-// The tesseract cut open into its eight cubes, still joined at seven squares, and
-// folded out into 3D as a cross. open: 0 is the whole tesseract, 1 the flat cross.
-// Six cubes hang on the sides of the first one, and the last hangs on the lowest.
-function unfoldedTesseract(open) {
-  const a = open * PI / 2;
-  const vertices = [], edges = [], faces = [], cells = [], known = new Map(), used = new Set();
-  // A cube is given by where its eight corners go; bits 1, 2 and 4 are its directions.
-  const cube = (corner) => {
-    const ids = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => {
-      const [key, point] = corner(n);
-      if (!known.has(key)) known.set(key, vertices.push(point) - 1);
-      return known.get(key);
-    });
-    const once = (loop, list) => {
-      const key = [...loop].sort((p, q) => p - q).join();
-      if (!used.has(key)) list.push(loop);
-      used.add(key);
-    };
-    for (let n = 0; n < 8; n++) for (const bit of [1, 2, 4]) if (!(n & bit)) once([ids[n], ids[n | bit]], edges);
-    const sides = [[1, 2, 4], [1, 4, 2], [2, 4, 1]].flatMap(([p, q, r]) =>
-      [0, r].map((s) => [s, s | p, s | p | q, s | q].map((n) => ids[n])));
-    for (const side of sides) once(side, faces);
-    cells.push(sides);
-  };
-  const sign = (n, bit) => (n & bit ? 1 : -1);
-  cube((n) => {
-    const p = [sign(n, 1), sign(n, 2), sign(n, 4), -1];
-    return [p.slice(0, 3).join(), p];
-  });
-  for (let axis = 0; axis < 3; axis++) for (const side of [-1, 1]) {
-    const [i, j] = [0, 1, 2].filter((k) => k !== axis);
-    const corner = (far) => (n) => {
-      const p = [0, 0, 0, 0];
-      p[i] = sign(n, 1);
-      p[j] = sign(n, 2);
-      // Steps away from the hinge: `steps` along the side cube, then the last one.
-      const steps = far + (n & 4 ? 1 : 0);
-      const first = Math.min(steps, 1) * 2, second = Math.max(steps - 1, 0) * 2;
-      p[axis] = side * (1 + first * sin(a) + second * sin(2 * a - PI / 2));
-      p[3] = -1 + first * cos(a) + second * cos(2 * a - PI / 2);
-      const flat = [...p.slice(0, 3)];
-      flat[axis] = side * (1 + 2 * steps);
-      return [flat.join(), p];
-    };
-    cube(corner(0));
-    if (axis === 1 && side === -1) cube(corner(1));
-  }
-  return { vertices, edges, faces, cells };
-}
-
 // A Moebius band whose single edge is a perfect circle, made of half circles.
 const mobiusBand = () => surface((u, v) => {
   const a = PI * u, b = PI * v;
@@ -546,7 +496,6 @@ const OBJECTS = [
   {
     name: "Tesseract",
     note: "The 4D cube, made of 8 cubes.",
-    unfold: unfoldedTesseract,
     vertices: [
       [-1, -1, -1, -1], [1, -1, -1, -1], [-1, 1, -1, -1], [1, 1, -1, -1],
       [-1, -1,  1, -1], [1, -1,  1, -1], [-1, 1,  1, -1], [1, 1,  1, -1],

@@ -14,7 +14,7 @@ const PALETTES = {
   Mono: ["#2b2b2b", "#6e6e6e", "#b4b4b4", "#ffffff"],
 };
 const EYE_W = 2.2;            // viewer distance along w (4D -> 3D)
-const EYE_Z = 4;              // viewer distance along z (3D -> 2D)
+const EYE_Z = 3.2;              // viewer distance along z (3D -> 2D)
 const SPIN_SPEED = 0.45;      // radians per second
 
 // ---------- 4D maths ----------
@@ -112,7 +112,7 @@ let points = [];
 let edges = [];
 let faces = [];
 let shape = null;              // the same as flat arrays, for the renderer
-const look = { ramp: [], glow: 0.5, faces: 0.35, lines: 1, smooth: false, slice: false, bubbles: false };
+const look = { ramp: [], glow: 0.5, faces: 0.35, lines: 1, smooth: false, slice: false, bubbles: false, floor: true };
 let orientation = identity();
 let zoom = 1;
 let pan = [0, 0];
@@ -134,7 +134,8 @@ let sweepTime = 0;
 let wantBubbles = false;
 let bubbles;
 
-// The tesseract can be folded out into 3D.
+// Flat-sided shapes can be folded out into 3D.
+let net = null;                // made when first needed for a shape
 let unfolded = 0;              // from 0 to 1
 let folding = false;           // moving by itself
 let foldTime = 0;
@@ -172,6 +173,9 @@ function setVertices(vertices, newEdges, newFaces, { slopes, cells, solid, smoot
 
 let original = null;           // edges and faces of the selected object, unedited
 
+// Shapes that list their own cells are not convex.
+const canUnfold = (o) => !o.smooth && !o.cells;
+
 function showOriginal() {
   const o = OBJECTS[selected];
   const e = o.edges || shortestEdges(o.vertices);
@@ -204,12 +208,13 @@ function selectObject(i) {
   selected = i;
   forgetSpeed();
   const o = OBJECTS[i];
+  if (o.shape && !o.vertices) Object.assign(o, o.shape());
   setUnfolded(0);
   stopFolding();
-  $("unfolding").hidden = !o.unfold && !o.fall;
+  net = null;
+  $("unfolding").hidden = !canUnfold(o) && !o.fall;
   $("unfoldName").textContent = o.fall ? "Crumble" : "Unfold";
   $("foldingName").textContent = o.fall ? "Fall apart by itself" : "Fold and unfold by itself";
-  if (o.shape && !o.vertices) Object.assign(o, o.shape());
   showOriginal();
   $("note").textContent = o.note || "";
   showCoordinates();
@@ -236,12 +241,17 @@ function setUnfolded(amount) {
   $("unfold").value = amount;
   const o = OBJECTS[selected];
   if (amount) {
-    const net = o.unfold(amount);
-    return setVertices(net.vertices, net.edges, net.faces, net);
+    if (!net) {
+      const fitted = o.vertices.map(fitting(o.vertices));
+      net = makeNet(fitted, findCells(fitted, original.faces));
+    }
+    setVertices(net.place(amount), net.edges, net.faces, net);
+    $("counts").textContent = `${net.cells.length} cells, joined by ${net.cells.length - 1} hinges`;
+    return;
   }
   if (spinBefore) setSpin(spinBefore);
   spinBefore = null;
-  if (o.unfold || o.fall) showOriginal();
+  showOriginal();
 }
 
 // Curved shapes have tens of thousands of lines here, slow for the browser to
@@ -376,8 +386,8 @@ function draw() {
     renderer.setSlice(slicer(orientation, position));
   }
   if (wantBubbles && bubbles === undefined) {
-    // Falling shards pass the centre all the time, so the human has no bubbles.
-    bubbles = OBJECTS[selected].fall ? null : makeBubbles(shape, look.smooth, QUALITY[quality].bubbles);
+    // Moving pieces pass the centre all the time, so they have no bubbles.
+    bubbles = OBJECTS[selected].fall || unfolded ? null : makeBubbles(shape, look.smooth, QUALITY[quality].bubbles);
     if (bubbles) renderer.setBubbles(bubbles);
     $("noBubbles").hidden = !!bubbles;
   }
@@ -596,6 +606,9 @@ $("quality").addEventListener("change", () => {
   if (autoQuality) failures.fill(0);
   setQuality(!autoQuality ? +$("quality").value : renderer && renderer.software ? QUALITY.length - 1 : 0);
 });
+
+$("floor").checked = look.floor;
+$("floor").addEventListener("change", () => { look.floor = $("floor").checked; });
 
 for (const key of ["glow", "faces", "lines"]) {
   $(key).value = look[key];

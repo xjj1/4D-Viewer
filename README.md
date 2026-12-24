@@ -37,7 +37,7 @@ There are 30 objects: the 22 pictured on this page, plus the 5-cell, the 16-cell
 | Scroll or pinch | Zoom |
 | Arrow keys (Shift for 4D) | Turn in steps, after clicking the picture |
 
-The panel can switch plain dragging to 4D turning or moving. It also has six colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines (from none, unless the faces are invisible too), and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning. The one in the top corner fills the screen with the picture; press Esc or the button again to leave.
+The panel can switch plain dragging to 4D turning or moving. It also has six colour palettes, sliders for the glow, the faces (from invisible to nearly solid) and the thickness of the lines (from none, unless the faces are invisible too), a floor that catches the shadow, and an automatic spin for each of the six rotation planes. The button in the corner of the picture starts and stops the spinning. The one in the top corner fills the screen with the picture; press Esc or the button again to leave.
 
 ### Slices
 
@@ -55,11 +55,17 @@ Solid objects give closed bodies. Surfaces such as the Klein bottle have no insi
 
 Tick **Show as bubbles** to blow the object up like a balloon onto a 4D sphere and see that sphere in 3D. Every straight edge becomes part of a circle. Turning in 4D makes bubbles swell out to infinity and come back inside out. The graph of complex z², Hyperchaos and the light cone go through their own centre, so they can't be shown this way.
 
-### Unfolding the tesseract
+### Unfolding
 
 ![The tesseract unfolded into a cross](docs/screenshots/unfolded.png)
 
-A cardboard cube can be cut open and laid flat as six squares. In the same way, the tesseract's **Unfold** slider opens it into eight ordinary cubes, the cross in Salvador Dalí's *Crucifixion (Corpus Hypercubus)*. While it is open, it only turns in 3D unless you choose other planes.
+A cardboard cube can be cut open and laid flat as six squares. In the same way, the **Unfold** slider opens the tesseract into eight ordinary cubes, the cross in Salvador Dalí's *Crucifixion (Corpus Hypercubus)*. While something is open, it only turns in 3D unless you choose other planes.
+
+It works for every object with flat sides that does not cave in: the six regular shapes, the snub 24-cell and the duoprisms. The pieces keep their shape all the way and never overlap when flat.
+
+| ![120-cell opening](docs/screenshots/unfold-120-opening.png) | ![120-cell unfolded](docs/screenshots/unfold-120-flat.png) | ![600-cell unfolded](docs/screenshots/unfold-600-flat.png) |
+|:---:|:---:|:---:|
+| 120-cell, opening | 120 dodecahedra | 600 tetrahedra |
 
 ### The 4D human
 
@@ -75,7 +81,7 @@ The figure is made from the [MakeHuman](https://github.com/makehumancommunity/ma
 
 ### Slow graphics cards
 
-The small dial at the top of the picture sets the quality. On Auto it starts high and steps down until the picture runs at about 30 frames per second or more. Lower levels use fewer pixels, less edge smoothing and simpler lines. You can also choose Medium or Low yourself. If there is no usable graphics card, Edge draws with the processor, and Auto then starts at the lowest level.
+The small dial at the top of the picture sets the quality. On Auto it starts high and steps down until the picture runs at about 30 frames per second or more. Lower levels use fewer pixels, less edge smoothing and simpler lines, and the lowest ones have no shadows. You can also choose Medium or Low yourself. If there is no usable graphics card, Edge draws with the processor, and Auto then starts at the lowest level.
 
 Colour shows the fourth coordinate, w. In the default palette, blue is far and red is near.
 
@@ -116,6 +122,7 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o "dist/4D Viewer.exe" .
 | `objects.js` | The objects and the formulas for the curved ones |
 | `viewer.js` | 4D rotation, projection, dragging and controls |
 | `bubbles.js` | Prepares objects for the bubble view |
+| `nets.js` | Unfolds flat-sided objects |
 | `human.js`, `human-data.js` | The human figure |
 | `slicer.js` | Cuts objects for the slice view |
 | `renderer.js` | WebGL drawing and shaders |

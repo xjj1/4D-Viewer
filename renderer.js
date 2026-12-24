@@ -7,7 +7,7 @@
 // perspective scale. k varies linearly along projected edges and faces, so
 // shaders can recover the exact w at every pixel from it.
 //
-// Each frame: lit tubes and balls -> see-through faces -> the two combined ->
+// Each frame: what the light sees, for shadows -> lit tubes and balls -> see-through faces -> the two combined ->
 // blur chain for the glow -> tone mapping to the screen.
 
 const COMMON = `#version 300 es
@@ -34,7 +34,50 @@ vec3 ramp(float t) {
 }
 `;
 
-const PROJECT = `
+// The light. It stays in place, up and to the left in front of the object.
+const LIGHT = `
+const vec3 KEY = vec3(-0.4767, 0.6674, 0.5721);
+const vec3 KEY_X = vec3(0.7682, 0.0, 0.6402);
+const vec3 KEY_Y = vec3(0.4273, 0.7446, -0.5128);
+const float FLOOR = -1.5;
+const float REACH = 2.7;   // how far from the centre shadows are drawn
+vec3 toLight(vec3 p) { return vec3(dot(p, KEY_X), dot(p, KEY_Y), -dot(p, KEY)) / REACH; }
+`;
+
+// How much light arrives, and what a shiny surface reflects.
+const SHADING = LIGHT + `
+uniform highp sampler2DShadow uLineShadow, uFaceShadow;
+uniform float uShadows, uFaceShade;   // 0 or 1; how dark the shadow of a face is
+float open(highp sampler2DShadow map, vec3 p) {
+  float sum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 2.4, r = sqrt((float(i) + 0.5) / 8.0) * 0.0045;
+    sum += texture(map, vec3(p.xy + vec2(cos(a), sin(a)) * r, p.z));
+  }
+  return sum / 8.0;
+}
+float lightAt(vec3 p, vec3 n, float away) {
+  if (uShadows < 0.5) return 1.0;
+  float side = dot(n, KEY) < 0.0 ? -1.0 : 1.0;
+  vec3 q = toLight(p + n * side * away + KEY * away) * 0.5 + 0.5;
+  return (0.25 + 0.75 * open(uLineShadow, q)) * (1.0 - uFaceShade * (1.0 - open(uFaceShadow, q)));
+}
+// A photo studio: a large bright panel at the light, a dim one opposite, a dark floor.
+vec3 studio(vec3 r) {
+  vec2 panel = vec2(dot(r, KEY_X), dot(r, KEY_Y));
+  float main = smoothstep(0.62, 0.42, max(abs(panel.x), abs(panel.y))) * step(0.0, dot(r, KEY));
+  float back = smoothstep(0.55, 0.9, dot(r, normalize(vec3(0.85, 0.15, -0.5))));
+  return vec3(1.5, 1.45, 1.35) * main + vec3(0.35, 0.5, 0.75) * back + vec3(0.05, 0.07, 0.1) * smoothstep(-0.4, 0.9, r.y);
+}
+float far(vec3 p) { return mix(0.2, 1.0, smoothstep(-1.5, 0.9, p.z)); }
+`;
+
+const SHADOW_FRAGMENT = COMMON + `
+in vec3 vPos;
+void main() { if (nearness(vPos) < 0.5) discard; }`;
+
+const PROJECT = LIGHT + `
+uniform bool uFromLight;   // drawing what the light sees, for the shadows
 uniform mat4 uTurn;
 uniform vec2 uScale, uPan;
 const float BUBBLE = 0.42;   // size of the bubble view
@@ -65,6 +108,7 @@ vec3 slopeTo3D(vec4 slope, vec4 p, vec4 q) {
   return s.xyz * q.w + q.xyz * q.w / uEyeW * s.w;
 }
 vec4 toClip(vec3 p) {
+  if (uFromLight) return vec4(toLight(p), 1.0);
   float d = uEyeZ - p.z, persp = d / uEyeZ;
   const float n = 0.5, f = 14.0;
   float z = (f + n) / (f - n) - 2.0 * f * n / ((f - n) * d);
@@ -72,7 +116,7 @@ vec4 toClip(vec3 p) {
 }
 `;
 
-const SOLID_FRAGMENT = COMMON + `
+const SOLID_FRAGMENT = COMMON + SHADING + `
 in vec3 vPos, vNormal;
 in float vK;
 out vec4 outColor;
@@ -83,13 +127,15 @@ void main() {
   vec3 base = ramp(t);
   vec3 n = normalize(vNormal);
   vec3 v = normalize(vec3(0.0, 0.0, uEyeZ) - vPos);
-  vec3 key = normalize(vec3(-0.5, 0.8, 0.7));
-  float diffuse = max(dot(n, key), 0.0);
-  float shine = pow(max(dot(n, normalize(key + v)), 0.0), 60.0);
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  float power = mix(0.5, 1.0, t);
-  vec3 c = base * (0.35 + 0.75 * diffuse + 0.6 * rim) * power + vec3(shine) * 0.6;
-  c *= mix(0.45, 1.0, smoothstep(-1.6, 0.8, vPos.z));
+  float lit = lightAt(vPos, n, 0.022);
+  float diffuse = max(dot(n, KEY), 0.0) * lit;
+  float around = 0.5 + 0.5 * n.y;   // a little light from above, less from below
+  float edge = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+  float shine = pow(max(dot(n, normalize(KEY + v)), 0.0), 70.0) * lit;
+  float power = mix(0.55, 1.0, t);
+  vec3 c = base * (0.07 + 0.16 * around + 1.3 * diffuse) * power + vec3(shine) * 0.7;
+  c += studio(reflect(-v, n)) * (0.05 + 0.5 * edge) * mix(vec3(1.0), base, 0.5);
+  c *= far(vPos);
   outColor = vec4(c * near, 1.0);
 }`;
 
@@ -150,7 +196,7 @@ void main() {
 // weighted average of their colours in which nearer faces count far more, and
 // separately how much light gets through all of them. Both sums are the same
 // whatever the drawing order.
-const FACE_FRAGMENT = COMMON + `
+const FACE_FRAGMENT = COMMON + SHADING + `
 in vec3 vPos, vNormal;
 in float vK;
 uniform float uOpacity;
@@ -168,18 +214,40 @@ void main() {
   float facing = clamp(dot(n, v), 0.0, 1.0);
   float t = depth4(vK);
   float rim = pow(1.0 - facing, 2.5);
-  vec3 key = normalize(vec3(-0.5, 0.8, 0.7));
-  float light = 0.28 + 0.5 * max(dot(n, key), 0.0) + 0.55 * rim;
+  float toKey = dot(n, KEY), lit = lightAt(vPos, n, 0.03);
+  // Some of the light on the far side shines through.
+  float light = 0.03 + 0.08 * (0.5 + 0.5 * n.y) + (max(toKey, 0.0) + 0.22 * max(-toKey, 0.0)) * lit * 1.25 + 0.16 * rim;
   // Thin-film sheen: the hue shifts with the viewing angle, like a soap bubble.
   vec3 film = ramp(0.5 + 0.5 * cos(6.2832 * (facing * 1.3 + t * 0.5)));
-  vec3 c = mix(ramp(t), film, 0.35) * light;
-  c += ramp(t) * 0.5 * pow(max(dot(n, normalize(key + v)), 0.0), 40.0);
-  c *= mix(0.55, 1.0, smoothstep(-1.6, 0.8, vPos.z));
+  vec3 c = mix(ramp(t), film, 0.25) * light;
+  c += studio(reflect(-v, n)) * (0.04 + 0.6 * pow(1.0 - facing, 5.0));
+  c += vec3(0.5) * pow(max(dot(n, normalize(KEY + v)), 0.0), 50.0) * lit;
+  c *= far(vPos);
   // A sheet seen edge-on is thicker along the line of sight.
   float opacity = near * (1.0 - pow(1.0 - uOpacity, 1.0 + 2.0 * rim));
   float weight = opacity * (uPlain ? 0.15 : exp(5.0 * clamp(vPos.z, -1.8, 1.8)));
   outColor = vec4(c * weight, opacity);
   outWeight = vec4(weight, 0.0, 0.0, opacity);
+}`;
+
+// A dim floor that catches the shadow.
+const FLOOR_VERTEX = COMMON + PROJECT + `
+out vec3 vPos;
+void main() {
+  vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  vPos = vec3(p.x * 6.0, FLOOR, p.y * 4.2 - 1.6);
+  gl_Position = toClip(vPos);
+}`;
+
+const FLOOR_FRAGMENT = COMMON + SHADING + `
+in vec3 vPos;
+out vec4 outColor;
+void main() {
+  vec3 q = toLight(vPos) * 0.5 + 0.5;
+  float inside = step(max(abs(q.x - 0.5), abs(q.y - 0.5)), 0.49);
+  float lit = uShadows < 0.5 ? 1.0 : mix(1.0, lightAt(vPos, vec3(0.0, 1.0, 0.0), 0.01), inside);
+  float pool = exp(-dot(vPos.xz - vec2(0.5, -0.6), vPos.xz - vec2(0.5, -0.6)) * 0.28);
+  outColor = vec4(vec3(0.02, 0.026, 0.036) * pool * lit * (1.0 - smoothstep(0.8, 2.4, vPos.z)), 1.0);
 }`;
 
 const SCREEN_VERTEX = `#version 300 es
@@ -239,12 +307,13 @@ void main() {
 
 // What each level draws. pixels: picture pixels for each CSS pixel, at most what
 // the screen has. samples: edge smoothing. sides, rows, columns: roundness of
-// lines and dots. glow: number of blur steps. bubbles: fineness of that view.
+// lines and dots. glow: number of blur steps. bubbles: fineness of that view. shadows:
+// size of the shadow pictures, 0 for none.
 const QUALITY = [
-  { name: "High", pixels: 2, samples: 4, sides: 14, rows: 14, columns: 22, glow: 6, bubbles: 1 },
-  { name: "Medium", pixels: 1, samples: 4, sides: 8, rows: 8, columns: 12, glow: 6, bubbles: 1 },
-  { name: "Low", pixels: 0.75, samples: 2, sides: 6, rows: 6, columns: 8, glow: 5, bubbles: 0.5 },
-  { name: "Lowest", pixels: 0.5, samples: 0, sides: 4, rows: 4, columns: 6, glow: 4, bubbles: 0.5 },
+  { name: "High", pixels: 2, samples: 4, sides: 14, rows: 14, columns: 22, glow: 6, bubbles: 1, shadows: 2048 },
+  { name: "Medium", pixels: 1, samples: 4, sides: 8, rows: 8, columns: 12, glow: 6, bubbles: 1, shadows: 1024 },
+  { name: "Low", pixels: 0.75, samples: 2, sides: 6, rows: 6, columns: 8, glow: 5, bubbles: 0.5, shadows: 0 },
+  { name: "Lowest", pixels: 0.5, samples: 0, sides: 4, rows: 4, columns: 6, glow: 4, bubbles: 0.5, shadows: 0 },
 ];
 
 function hexToLinear(hex) {
@@ -290,6 +359,12 @@ function createRenderer(canvas) {
   const tube = program(TUBE_VERTEX, SOLID_FRAGMENT);
   const ball = program(BALL_VERTEX, SOLID_FRAGMENT);
   const face = program(FACE_VERTEX, FACE_FRAGMENT);
+  const casting = {
+    tube: program(TUBE_VERTEX, SHADOW_FRAGMENT),
+    ball: program(BALL_VERTEX, SHADOW_FRAGMENT),
+    face: program(FACE_VERTEX, SHADOW_FRAGMENT),
+  };
+  const floor = program(FLOOR_VERTEX, FLOOR_FRAGMENT);
   const combine = program(SCREEN_VERTEX, COMBINE_FRAGMENT);
   const blur = program(SCREEN_VERTEX, BLUR_FRAGMENT);
   const final = program(SCREEN_VERTEX, FINAL_FRAGMENT);
@@ -364,10 +439,36 @@ function createRenderer(canvas) {
   gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
 
+  // One shadow picture for the lines and one for the faces, which cast fainter ones.
+  let shadows = [];
+  function makeShadows(size) {
+    for (const s of shadows) {
+      gl.deleteTexture(s.texture);
+      gl.deleteFramebuffer(s.buffer);
+    }
+    shadows = [0, 1].map(() => {
+      const texture = gl.createTexture(), buffer = gl.createFramebuffer(), n = Math.max(1, size);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, n, n, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      for (const [k, v] of [
+        [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+        [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL],
+      ]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
+      gl.drawBuffers([gl.NONE]);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return { texture, buffer };
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
   // level: one of QUALITY. Call resize afterwards.
   function setQuality(level) {
     quality = level;
     samples = Math.min(level.samples, mostSamples);
+    makeShadows(level.shadows);
     for (const [kind, shape] of [["tubes", tubeShape(level.sides)], ["balls", ballShape(level.rows, level.columns)]]) {
       for (const group of [whole, round, cut]) {
         gl.bindBuffer(gl.ARRAY_BUFFER, group[kind].mesh);
@@ -526,15 +627,26 @@ function createRenderer(canvas) {
   }
 
   // view: { turn: 16 numbers by column, scale: [x, y], pan: [x, y], eyeW, eyeZ }
-  // look: { ramp: 12 numbers, glow, faces: 0 to 1, lines, smooth,
+  // look: { ramp: 12 numbers, glow, faces: 0 to 1, lines, smooth, floor,
   // slice, bubbles: draw what setSlice or setBubbles was given instead }
   function draw(view, look) {
     if (!targets || gl.isContextLost()) return;
     const { tubes, balls, faces } = look.slice ? cut : look.bubbles ? round : whole;
     const { w, h, scene, sheets, image, faceColor, faceWeight, combined, glow } = targets;
 
+    let fromLight = false, faceShade = 0;
     const use = (prog, radius) => {
       gl.useProgram(prog.p);
+      gl.uniform1i(prog.at("uFromLight"), fromLight ? 1 : 0);
+      gl.uniform1i(prog.at("uLineShadow"), 3);
+      gl.uniform1i(prog.at("uFaceShadow"), 4);
+      gl.uniform1f(prog.at("uShadows"), quality.shadows ? 1 : 0);
+      gl.uniform1f(prog.at("uFaceShade"), faceShade);
+      if (!fromLight) shadows.forEach((map, i) => {
+        gl.activeTexture(gl.TEXTURE3 + i);
+        gl.bindTexture(gl.TEXTURE_2D, map.texture);
+      });
+      gl.activeTexture(gl.TEXTURE0);
       gl.uniform3fv(prog.at("uRamp"), look.ramp);
       gl.uniform1f(prog.at("uEyeW"), view.eyeW);
       gl.uniform1f(prog.at("uEyeZ"), view.eyeZ);
@@ -546,14 +658,6 @@ function createRenderer(canvas) {
       if (radius) gl.uniform1f(prog.at("uRadius"), radius);
     };
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
-    gl.viewport(0, 0, w, h);
-    gl.disable(gl.BLEND);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthMask(true);
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-
     // Slimmer lines for busy shapes.
     const lineCount = whole.tubes.count;
     const usual = look.slice ? 0.009 : look.smooth ? 0.005 : lineCount > 500 ? 0.0045 : lineCount > 60 ? 0.0085 : 0.013;
@@ -563,21 +667,63 @@ function createRenderer(canvas) {
     let radius = usual * Math.max(look.lines, 0.2 * (1 - facesSeen));
     // Without edge smoothing, lines thinner than a pixel break up into dashes.
     if (!samples) radius = Math.max(radius, 1.1 / (view.scale[1] * h) * Math.min(1, radius / (usual * 0.2)));
-    if (radius) {
+    // Slices of curved solids have no lines to fall back on, so their faces stay.
+    const s = look.slice && look.smooth ? Math.max(look.faces, 0.25) : look.faces;
+    // Never fully solid. Shapes with many separate faces have more of them in
+    // front of each other, so each is fainter, less so towards the solid end.
+    const share = look.slice || look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / whole.faces.count));
+    const opacity = 1 - (1 - 0.95 * s * s) ** (share + (1 - share) * s);
+
+    const drawLines = (tubeProgram, ballProgram) => {
+      if (!radius) return;
       gl.bindVertexArray(tubes.vao);
-      use(tube, radius);
+      use(tubeProgram, radius);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, tubes.vertices, tubes.count);
-    }
-    if (radius && (look.slice || !look.smooth)) {
+      if (!look.slice && look.smooth) return;
       gl.bindVertexArray(balls.vao);
-      use(ball, radius * 2.5);
+      use(ballProgram, radius * 2.5);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, balls.vertices, balls.count);
+    };
+    const drawFaces = () => {
+      gl.bindVertexArray(faces.vao);
+      gl.vertexAttrib4f(1, 0, 0, 0, 0);
+      gl.vertexAttrib4f(2, 0, 0, 0, 0);
+      if (faces.order) gl.drawElements(gl.TRIANGLES, faces.count, gl.UNSIGNED_INT, 0);
+      else gl.drawArrays(gl.TRIANGLES, 0, faces.count);
+    };
+
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    if (quality.shadows) {
+      gl.viewport(0, 0, quality.shadows, quality.shadows);
+      fromLight = true;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadows[0].buffer);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      drawLines(casting.tube, casting.ball);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadows[1].buffer);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      if (s > 0 && faces.count) {
+        use(casting.face);
+        drawFaces();
+      }
+      fromLight = false;
     }
+    faceShade = Math.min(0.85, opacity * 1.1);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (look.floor && (!look.bubbles || look.slice)) {   // bubbles reach through it
+      gl.bindVertexArray(empty);
+      use(floor);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    drawLines(tube, ball);
     resolve(scene, gl.COLOR_ATTACHMENT0, image);
 
     let picture = image;
-    // Slices of curved solids have no lines to fall back on, so their faces stay.
-    const s = look.slice && look.smooth ? Math.max(look.faces, 0.25) : look.faces;
     if (s > 0 && faces.count) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, sheets);
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 1]);
@@ -586,16 +732,9 @@ function createRenderer(canvas) {
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
       use(face);
-      // Never fully solid. Shapes with many separate faces have more of them in
-      // front of each other, so each is fainter, less so towards the solid end.
-      const share = look.slice || look.smooth ? 1 : Math.min(1.5, Math.sqrt(72 / whole.faces.count));
       gl.uniform1i(face.at("uPlain"), hdr ? 0 : 1);
-      gl.uniform1f(face.at("uOpacity"), 1 - (1 - 0.95 * s * s) ** (share + (1 - share) * s));
-      gl.bindVertexArray(faces.vao);
-      gl.vertexAttrib4f(1, 0, 0, 0, 0);
-      gl.vertexAttrib4f(2, 0, 0, 0, 0);
-      if (faces.order) gl.drawElements(gl.TRIANGLES, faces.count, gl.UNSIGNED_INT, 0);
-      else gl.drawArrays(gl.TRIANGLES, 0, faces.count);
+      gl.uniform1f(face.at("uOpacity"), opacity);
+      drawFaces();
       gl.disable(gl.BLEND);
       resolve(sheets, gl.COLOR_ATTACHMENT0, faceColor);
       resolve(sheets, gl.COLOR_ATTACHMENT1, faceWeight);
@@ -630,7 +769,7 @@ function createRenderer(canvas) {
     gl.uniform1f(final.at("uAspect"), w / h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     // Unbind so the next frame never reads a texture it is drawing into.
-    for (const unit of [gl.TEXTURE2, gl.TEXTURE1, gl.TEXTURE0]) {
+    for (const unit of [gl.TEXTURE4, gl.TEXTURE3, gl.TEXTURE2, gl.TEXTURE1, gl.TEXTURE0]) {
       gl.activeTexture(unit);
       gl.bindTexture(gl.TEXTURE_2D, null);
     }

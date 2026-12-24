@@ -20,7 +20,7 @@ import (
 	"unsafe"
 )
 
-//go:embed icon.ico index.html bubbles.js human-data.js human.js objects.js renderer.js slicer.js viewer.js
+//go:embed icon.ico index.html bubbles.js human-data.js human.js nets.js objects.js renderer.js slicer.js viewer.js
 var page embed.FS
 
 func main() {
