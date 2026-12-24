@@ -111,8 +111,8 @@
     <p id="noBubbles" hidden>This object goes through its own centre, so it can't be blown up. You see it as usual.</p>
   </div>
   <div id="unfolding" hidden>
-    <label class="slider">Unfold <input type="range" id="unfold" min="0" max="1" step="0.005"></label>
-    <label class="check"><input type="checkbox" id="folding"> Fold and unfold by itself</label>
+    <label class="slider"><span id="unfoldName">Unfold</span> <input type="range" id="unfold" min="0" max="1" step="0.005"></label>
+    <label class="check"><input type="checkbox" id="folding"> <span id="foldingName"></span></label>
   </div>
 
   <h2>Dragging</h2>
@@ -137,6 +137,8 @@
     <button type="button" id="restore">Restore coordinates</button>
   </details>
 </aside>
+<script src="human-data.js"></script>
+<script src="human.js"></script>
 <script src="objects.js"></script>
 <script src="slicer.js"></script>
 <script src="bubbles.js"></script>

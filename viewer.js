@@ -138,6 +138,7 @@ let bubbles;
 let unfolded = 0;              // from 0 to 1
 let folding = false;           // moving by itself
 let foldTime = 0;
+let resting = null;            // the unbroken human, while it can fall apart
 let spinBefore = null;         // the planes to go back to after folding up
 
 function resetView() {
@@ -176,6 +177,23 @@ function showOriginal() {
   const e = o.edges || shortestEdges(o.vertices);
   original = { edges: e, faces: o.faces || findFaces(o.vertices, e) };
   setVertices(o.vertices, original.edges, original.faces, o);
+  resting = o.fall ? { points: shape.points.slice(), slopes: shape.slopes.slice() } : null;
+}
+
+// The human falls apart in place: only its points move.
+function setFallen(amount) {
+  const o = OBJECTS[selected];
+  if (!unfolded && !shape.slopes) {   // it was edited
+    showOriginal();
+    showCoordinates();
+  }
+  if (!unfolded) slicer = null;   // shards are skin only, so they are cut differently
+  unfolded = amount;
+  $("unfold").value = amount;
+  o.fall(o.starts, resting, shape, amount);
+  if (slicer) slicer.move(shape.points);
+  bubbles = undefined;
+  if (renderer) renderer.movePoints(shape);
 }
 
 function stopFolding() {
@@ -188,7 +206,9 @@ function selectObject(i) {
   const o = OBJECTS[i];
   setUnfolded(0);
   stopFolding();
-  $("unfolding").hidden = !o.unfold;
+  $("unfolding").hidden = !o.unfold && !o.fall;
+  $("unfoldName").textContent = o.fall ? "Crumble" : "Unfold";
+  $("foldingName").textContent = o.fall ? "Fall apart by itself" : "Fold and unfold by itself";
   if (o.shape && !o.vertices) Object.assign(o, o.shape());
   showOriginal();
   $("note").textContent = o.note || "";
@@ -199,6 +219,7 @@ function selectObject(i) {
 
 function setUnfolded(amount) {
   if (amount === unfolded) return;
+  if (amount && OBJECTS[selected].fall) return setFallen(amount);
   if (!unfolded) {
     // Face the 3D space it opens into, and turn only in 3D, or it looks squashed.
     spinBefore = [...spinning];
@@ -220,7 +241,7 @@ function setUnfolded(amount) {
   }
   if (spinBefore) setSpin(spinBefore);
   spinBefore = null;
-  if (o.unfold) showOriginal();
+  if (o.unfold || o.fall) showOriginal();
 }
 
 // Curved shapes have tens of thousands of lines here, slow for the browser to
@@ -324,7 +345,7 @@ function resize() {
 
 function makeSlicer() {
   const { fit, cells, solid } = slicerSource;
-  if (solid) {
+  if (solid && !(resting && unfolded)) {
     const s = solid();
     return createSlicer({ ...s, vertices: (s.vertices || []).map(fit) });
   }
@@ -337,18 +358,26 @@ function makeSlicer() {
 // There is nothing to cut then: its slice is the object itself.
 function liesInSlice() {
   const [a, b, c, d] = orientation[3];
-  return points.every((p) => Math.abs(a * p[0] + b * p[1] + c * p[2] + d * p[3] - position) < 0.01);
+  const p = shape.points;
+  for (let i = 0; i < p.length; i += 4) {
+    if (Math.abs(a * p[i] + b * p[i + 1] + c * p[i + 2] + d * p[i + 3] - position) >= 0.01) return false;
+  }
+  return true;
 }
 
 function draw() {
   if (!renderer) return;
   look.slice = $("slice").checked && !liesInSlice();
   if (look.slice) {
-    slicer ||= makeSlicer();
+    if (!slicer) {
+      slicer = makeSlicer();
+      if (resting && unfolded) slicer.move(shape.points);
+    }
     renderer.setSlice(slicer(orientation, position));
   }
   if (wantBubbles && bubbles === undefined) {
-    bubbles = makeBubbles(shape, look.smooth, QUALITY[quality].bubbles);
+    // Falling shards pass the centre all the time, so the human has no bubbles.
+    bubbles = OBJECTS[selected].fall ? null : makeBubbles(shape, look.smooth, QUALITY[quality].bubbles);
     if (bubbles) renderer.setBubbles(bubbles);
     $("noBubbles").hidden = !!bubbles;
   }

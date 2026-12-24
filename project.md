@@ -24,13 +24,16 @@ Working notes for continuing development on another computer. For what the viewe
 
 The scripts load in this order and share global names. They are plain scripts, not modules, so that `index.html` works when opened directly from disk.
 
-1. `objects.js` defines `OBJECTS`, the list of shapes, and the functions that generate the larger ones.
-2. `slicer.js` defines `createSlicer(shape)`, which returns a function `cut(orientation, w)`, and `findCells`, which finds the 3D cells of a convex shape. Cells are cut into polygons, faces into lines, edges into dots. The slice is made on the processor again for every frame and sent with `setSlice`. Curved solids have a separate `solid` mesh of their 3D boundary in `objects.js`.
-3. `bubbles.js` defines `makeBubbles(shape, smooth)`, which cuts edges and faces into pieces small enough to bend. The projection itself (stereographic, from the 4D sphere) is in the shaders, behind `uBubble`. It returns null for objects that go through their centre.
-4. `renderer.js` defines `createRenderer(canvas)`, which holds all WebGL code and shaders.
-5. `viewer.js` holds the state, 4D maths, dragging and controls, and runs the frame loop.
+1. `human-data.js` holds the packed MakeHuman body, made by `tools/pack-human.mjs`. `human.js` gives it a 4D body: the largest ball that touches the skin from inside at each point becomes a 4D ball with the same radius (`around`). The picture shows three layers of the 4D skin; slices use a coarser but complete one (`humanSolid`).
+2. `objects.js` defines `OBJECTS`, the list of shapes, and the functions that generate the larger ones.
+3. `slicer.js` defines `createSlicer(shape)`, which returns a function `cut(orientation, w)`, and `findCells`, which finds the 3D cells of a convex shape. Cells are cut into polygons, faces into lines, edges into dots. The slice is made on the processor again for every frame and sent with `setSlice`. Curved solids have a separate `solid` mesh of their 3D boundary in `objects.js`.
+4. `bubbles.js` defines `makeBubbles(shape, smooth)`, which cuts edges and faces into pieces small enough to bend. The projection itself (stereographic, from the 4D sphere) is in the shaders, behind `uBubble`. It returns null for objects that go through their centre.
+5. `renderer.js` defines `createRenderer(canvas)`, which holds all WebGL code and shaders.
+6. `viewer.js` holds the state, 4D maths, dragging and controls, and runs the frame loop.
 
 The tesseract has an `unfold` function in `objects.js`, which returns the eight hinged cubes for any opening from 0 to 1. `setUnfolded` in `viewer.js` swaps that in for the usual shape.
+
+The human has a `fall` function instead, and is only skin while it falls, so its slices are lines then. `setFallen` in `viewer.js` has it move the points of the current shape in place, and sends only those to the graphics card (`movePoints`). Each shard stays rigid, and its position depends only on the amount, so it also works backwards.
 
 The quality levels are in `QUALITY` in `renderer.js`. The menu offers only Auto, Medium and Low; Auto uses all four. In Auto, `watchSpeed` in `viewer.js` lowers the level after two slow spells in a row, and may try a higher one again after the object or view changes. To test without a graphics card, start Edge with `--disable-gpu`. Do not add `--enable-unsafe-swiftshader`: the processor drawing it switches to was about three times slower.
 
@@ -68,6 +71,8 @@ The full screen button makes only `<main>` full screen: the picture, its two cor
 There are no automated tests. Before committing, run these from the project folder:
 
 ```
+node --check human-data.js
+node --check human.js
 node --check objects.js
 node --check slicer.js
 node --check bubbles.js

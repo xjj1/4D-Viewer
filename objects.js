@@ -612,4 +612,5 @@ const OBJECTS = [
   { name: "M\u00f6bius band", note: "One side and one edge. In 4D the edge can be a perfect circle.", smooth: true, shape: mobiusBand },
   { name: "Spheritorus", note: "A doughnut made by carrying a ball around a circle. Its slices turn from a normal doughnut into two balls.", smooth: true, shape: spheritorus, solid: spheritorusSolid },
   { name: "Hopf flower", note: "A torus with five petals, made entirely of perfect circles. Try it as bubbles.", smooth: true, shape: hopfFlower },
+  { name: "Human", note: "A 4D body: every part is as thick in the fourth direction as in ours. A slice through the middle is a normal human.", smooth: true, shape: humanFigure, solid: humanSolid, fall: fallApart },
 ];

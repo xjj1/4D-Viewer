@@ -421,6 +421,19 @@ function createRenderer(canvas) {
     faces.count = triangles.length;
   }
 
+  // New places for the points of the current shape. The rest stays the same.
+  function movePoints({ points, edges, slopes }) {
+    const { tubes, balls, faces } = whole;
+    const ends = new Float32Array(edges.length * 4);
+    for (let i = 0, at = 0; i < edges.length; i++) {
+      for (let k = 0, p = edges[i] * 4; k < 4; k++) ends[at++] = points[p++];
+    }
+    for (const [buffer, data] of [[tubes.places, ends], [balls.places, points], [faces.points, points], [faces.slopes, slopes]]) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    }
+  }
+
   // ---------- Render targets ----------
 
   let targets = null;
@@ -623,5 +636,5 @@ function createRenderer(canvas) {
     }
   }
 
-  return { software, setQuality, setShape, setBubbles, setSlice, resize, draw };
+  return { software, setQuality, setShape, movePoints, setBubbles, setSlice, resize, draw };
 }

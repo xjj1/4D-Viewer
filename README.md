@@ -21,7 +21,7 @@ Drag to rotate four-dimensional objects, in 3D and through the fourth dimension.
 | ![Möbius band](docs/screenshots/mobius-band.png) | ![Spheritorus](docs/screenshots/spheritorus.png) | ![Hopf flower as bubbles](docs/screenshots/hopf-flower.png) |
 | Möbius band | Spheritorus | Hopf flower, as bubbles |
 
-There are 29 objects: the 21 pictured here, plus the 5-cell, the 16-cell, the snub 24-cell, the 3–3 and 3–8 duoprisms, the light cone, and the graphs of complex z² and the complex exponential. They include all six regular 4D shapes.
+There are 30 objects: the 22 pictured on this page, plus the 5-cell, the 16-cell, the snub 24-cell, the 3–3 and 3–8 duoprisms, the light cone, and the graphs of complex z² and the complex exponential. They include all six regular 4D shapes.
 
 ## Run it
 
@@ -60,6 +60,18 @@ Tick **Show as bubbles** to blow the object up like a balloon onto a 4D sphere a
 ![The tesseract unfolded into a cross](docs/screenshots/unfolded.png)
 
 A cardboard cube can be cut open and laid flat as six squares. In the same way, the tesseract's **Unfold** slider opens it into eight ordinary cubes, the cross in Salvador Dalí's *Crucifixion (Corpus Hypercubus)*. While it is open, it only turns in 3D unless you choose other planes.
+
+### The 4D human
+
+| ![4D human](docs/screenshots/human.png) | ![Slice through the middle](docs/screenshots/human-slice.png) | ![Slice near the edge](docs/screenshots/human-edge.png) | ![Crumbling](docs/screenshots/human-crumbling.png) |
+|:---:|:---:|:---:|:---:|
+| Whole | Slice through the middle | Slice nearer the edge | Crumbling |
+
+**Human** has a real 4D body: every part is about as thick in the fourth direction as it is in ours. A slice through the middle is a normal human. Further out, the thin parts such as the hands and feet disappear first. Turned in 4D, the slice becomes a rounded body without arms or legs.
+
+Turning never breaks it. Just for fun, the **Crumble** slider does: the skin breaks into 220 shards, which tumble through the fourth dimension into a heap.
+
+The figure is made from the [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, which is in the public domain (CC0).
 
 ### Slow graphics cards
 
@@ -104,6 +116,7 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o "dist/4D Viewer.exe" .
 | `objects.js` | The objects and the formulas for the curved ones |
 | `viewer.js` | 4D rotation, projection, dragging and controls |
 | `bubbles.js` | Prepares objects for the bubble view |
+| `human.js`, `human-data.js` | The human figure |
 | `slicer.js` | Cuts objects for the slice view |
 | `renderer.js` | WebGL drawing and shaders |
 | `index.html` | Page layout and styles |

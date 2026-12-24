@@ -110,7 +110,7 @@ function createSlicer({ vertices, normals, cells = [], lines = [], dots = [], ba
 
   // Everything returned is already turned, as [x, y, z, colour] with colour
   // from 0 to 1, except the normals.
-  return function cut(orientation, w) {
+  function cut(orientation, w) {
     const [[Xx, Xy, Xz, Xw], [Yx, Yy, Yz, Yw], [Zx, Zy, Zz, Zw], W] = orientation;
     for (const list of [ends, spots, surface, directions]) list.clear();
     for (let i = 0, p = 0; i < height.length; i++, p += 4) {
@@ -180,7 +180,10 @@ function createSlicer({ vertices, normals, cells = [], lines = [], dots = [], ba
       }
     }
     return result();
-  };
+  }
+  // For shapes that change: new places for the same points, as a flat array.
+  cut.move = (places) => points.set(places);
+  return cut;
 }
 
 function average(list, used, into) {
